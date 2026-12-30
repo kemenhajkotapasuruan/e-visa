@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798615147,
-    "updated_at": "2026-12-30 14:19:07",
+    "version_ts": 1798615603,
+    "updated_at": "2026-12-30 14:26:43",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -69,7 +69,7 @@
         "strict_50kb_padding": true,
         "filename_pattern": "{NAMA}_{PASPOR}",
         "uppercase_filename": true,
-        "last_sync_at": "2026-12-30 14:18:41",
+        "last_sync_at": "2026-12-30 14:25:45",
         "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
@@ -1578,7 +1578,9 @@
                         "gdrive_url": "https://drive.google.com/file/d/1UyQdf4i7ujGp9he_oce9sdaz-3_6WQss/view?usp=drivesdk"
                     }
                 }
-            }
+            },
+            "siskohat_uploaded": true,
+            "siskohat_uploaded_at": "2026-12-30 14:26:33"
         },
         {
             "id": "bv_89d7f54e14",
