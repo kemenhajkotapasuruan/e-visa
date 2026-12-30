@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798619479,
-    "updated_at": "2026-12-30 15:31:19",
+    "version_ts": 1798619495,
+    "updated_at": "2026-12-30 15:31:35",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -1327,7 +1327,9 @@
                         "gdrive_url": ""
                     }
                 }
-            }
+            },
+            "siskohat_uploaded": true,
+            "siskohat_uploaded_at": "2026-12-30 15:31:23"
         },
         {
             "id": "bv_268c9a04be",
@@ -1453,7 +1455,9 @@
                         "gdrive_url": ""
                     }
                 }
-            }
+            },
+            "siskohat_uploaded": true,
+            "siskohat_uploaded_at": "2026-12-30 15:31:33"
         },
         {
             "id": "bv_0b02fff5d5",
