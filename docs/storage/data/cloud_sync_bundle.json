@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798615059,
-    "updated_at": "2026-12-30 14:17:39",
+    "version_ts": 1798615109,
+    "updated_at": "2026-12-30 14:18:29",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -69,7 +69,7 @@
         "strict_50kb_padding": true,
         "filename_pattern": "{NAMA}_{PASPOR}",
         "uppercase_filename": true,
-        "last_sync_at": "2026-12-30 14:16:44",
+        "last_sync_at": "2026-12-30 14:17:49",
         "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
@@ -1578,9 +1578,7 @@
                         "gdrive_url": "https://drive.google.com/file/d/1UyQdf4i7ujGp9he_oce9sdaz-3_6WQss/view?usp=drivesdk"
                     }
                 }
-            },
-            "siskohat_uploaded": true,
-            "siskohat_uploaded_at": "2026-12-30 14:17:28"
+            }
         },
         {
             "id": "bv_89d7f54e14",
@@ -8080,7 +8078,7 @@
                 "1a22a715ed300a13"
             ],
             "siskohat_uploaded": true,
-            "siskohat_uploaded_at": "2026-11-30 14:36:42",
+            "siskohat_uploaded_at": "2026-12-30 14:18:17",
             "seven_docs": {
                 "available_count": 4,
                 "total_slots": 7,
