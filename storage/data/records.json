@@ -1253,7 +1253,9 @@
                     "gdrive_url": ""
                 }
             }
-        }
+        },
+        "siskohat_uploaded": true,
+        "siskohat_uploaded_at": "2026-12-30 15:30:30"
     },
     {
         "id": "bv_268c9a04be",
@@ -1379,7 +1381,9 @@
                     "gdrive_url": ""
                 }
             }
-        }
+        },
+        "siskohat_uploaded": true,
+        "siskohat_uploaded_at": "2026-12-30 15:30:37"
     },
     {
         "id": "bv_0b02fff5d5",
@@ -1885,7 +1889,9 @@
                     "gdrive_url": "https://drive.google.com/file/d/1B_SSpnk8uy3dhz1mfD7jUOK4fUigjvSN/view?usp=drivesdk"
                 }
             }
-        }
+        },
+        "siskohat_uploaded": true,
+        "siskohat_uploaded_at": "2026-12-30 15:30:42"
     },
     {
         "id": "bv_74a142d0c9",
