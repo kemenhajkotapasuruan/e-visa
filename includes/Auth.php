@@ -30,9 +30,12 @@ final class Auth
             session_start();
         }
 
-        self::ensureAuthStorage();
-        self::repairAuthTenantIntegrity();
-        self::migrateLegacyStorageIfNeeded();
+        if (empty($_SESSION['auth_bootstrapped_v1'])) {
+            self::ensureAuthStorage();
+            self::repairAuthTenantIntegrity();
+            self::migrateLegacyStorageIfNeeded();
+            $_SESSION['auth_bootstrapped_v1'] = true;
+        }
         self::bootstrapTenantContext();
     }
 
@@ -157,6 +160,10 @@ final class Auth
 
     public static function getLembagaList(): array
     {
+        $fromDb = Database::getLembagaList();
+        if ($fromDb !== null && !empty($fromDb)) {
+            return $fromDb;
+        }
         return loadJsonFile(self::lembagaFile(), []);
     }
 
@@ -189,7 +196,7 @@ final class Auth
             }
         }
         if ($changedLem) {
-            saveJsonFile(self::lembagaFile(), $list);
+            Database::saveLembagaList($list, true);
         }
 
         $users = self::loadUsersRaw();
@@ -209,7 +216,7 @@ final class Auth
             }
         }
         if ($changedUsers) {
-            saveJsonFile(self::usersFile(), $users);
+            Database::saveUsersList($users, true);
         }
     }
 
@@ -288,6 +295,10 @@ final class Auth
 
     private static function loadUsersRaw(): array
     {
+        $fromDb = Database::getUsersList();
+        if ($fromDb !== null && !empty($fromDb)) {
+            return $fromDb;
+        }
         return loadJsonFile(self::usersFile(), []);
     }
 
@@ -422,6 +433,10 @@ final class Auth
 
     public static function tenantSlug(): string
     {
+        $sess = self::sanitizeSlug((string)($_SESSION['active_lembaga_slug'] ?? ''));
+        if ($sess !== '' && !empty($_SESSION['user_id'])) {
+            return $sess;
+        }
         return self::tenantSlugForUserRow(self::findActiveUserRow());
     }
 
@@ -495,7 +510,7 @@ final class Auth
             }
             $users[$idx]['password_hash'] = password_hash($new, PASSWORD_DEFAULT);
             $users[$idx]['password_updated_at'] = date('Y-m-d H:i:s');
-            saveJsonFile(self::usersFile(), $users);
+            Database::saveUsersList($users, true);
             @unlink(self::authDir() . DIRECTORY_SEPARATOR . 'INITIAL_PASSWORD.txt');
             return ['ok' => true, 'message' => 'Password berhasil diperbarui.'];
         }
@@ -614,7 +629,7 @@ final class Auth
                 'created_at' => date('Y-m-d H:i:s'),
             ];
         }
-        saveJsonFile(self::usersFile(), $users);
+        Database::saveUsersList($users, true);
         return ['ok' => true, 'message' => 'Pengguna disimpan.'];
     }
 
@@ -681,7 +696,7 @@ final class Auth
             $row['created_at'] = date('Y-m-d H:i:s');
             $list[] = $row;
         }
-        saveJsonFile(self::lembagaFile(), $list);
+        Database::saveLembagaList($list, true);
         tenantEnsureDirs($slug);
 
         // Sinkronkan pengaturan tenant (instansi baru mulai dari pengaturan kosong, tanpa data kota)
@@ -721,7 +736,7 @@ final class Auth
                 $cur['source_accounts'] = $row['source_accounts'];
             }
         }
-        saveJsonFile($tenantSettings, $cur);
+        Database::saveTenantSettings($slug, $cur, true);
 
         return ['ok' => true, 'message' => 'Instansi disimpan.', 'lembaga' => $row];
     }

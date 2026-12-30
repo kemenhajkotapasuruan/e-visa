@@ -443,12 +443,12 @@ class BiovisaProcessor
     }
 
     /**
-     * Crop otomatis area dokumen dari hasil scan/upload.
-     * Mendukung dua jenis latar:
-     * - Latar gelap (scanner cover hitam) -> cari area terang (dokumen).
-     * - Latar putih (kertas/latar kantor) -> cari bounding box area non-putih (dokumen).
+     * Crop & koreksi perspektif otomatis area dokumen dari hasil scan/upload.
+     * - Jika objek/dokumen miring atau berbentuk trapesium, otomatis mendeteksi 4 titik sudut
+     *   dan meluruskannya menggunakan transformasi homografi (perspective warp) agar presisi.
+     * - Jika objek sudah lurus, memangkas tepi gelap scanner / margin kosong secara presisi.
      */
-    public static function autoCropScannedDocument($im, int $margin = 8)
+    public static function autoCropScannedDocument($im, int $margin = 8, bool $allowPerspective = true)
     {
         if (!is_resource($im) && !($im instanceof \GdImage)) {
             return $im;
@@ -457,6 +457,17 @@ class BiovisaProcessor
         $h = imagesy($im);
         if ($w < 120 || $h < 120) {
             return $im;
+        }
+
+        // 1. Coba deteksi 4 sudut dokumen untuk Perspective Crop otomatis bila objek miring / bersudut
+        if ($allowPerspective) {
+            $quad = self::detectDocumentQuad($im);
+            if ($quad !== null && !empty($quad['should_warp']) && !empty($quad['points'])) {
+                $warped = self::perspectiveWarpGd($im, $quad['points']);
+                if ($warped !== $im) {
+                    return $warped;
+                }
+            }
         }
 
         $edgeSample = self::sampleImageEdgesLuminance($im, $w, $h);
@@ -505,6 +516,686 @@ class BiovisaProcessor
         imagecopyresampled($cropped, $im, 0, 0, $left, $top, $cropW, $cropH, $cropW, $cropH);
         imagedestroy($im);
         return $cropped;
+    }
+
+    /**
+     * Deteksi otomatis 4 titik sudut dokumen [TL, TR, BR, BL] pada koordinat piksel asli gambar.
+     * Menggunakan proxy resolusi kecil (~280px), segmentasi latar adaptif, komponen terhubung terbesar,
+     * convex hull (Andrew's Monotone Chain), dan reduksi poligon ke 4 sudut terkuat.
+     */
+    public static function detectDocumentQuad($im): ?array
+    {
+        if (!is_resource($im) && !($im instanceof \GdImage)) {
+            return null;
+        }
+        $w = imagesx($im);
+        $h = imagesy($im);
+        if ($w < 120 || $h < 120) {
+            return null;
+        }
+
+        // Buat proxy ukuran kecil agar komputasi < 20ms
+        $maxSide = 260;
+        $scale = min(1.0, $maxSide / max($w, $h));
+        $pw = max(48, (int)round($w * $scale));
+        $ph = max(48, (int)round($h * $scale));
+
+        $proxy = imagecreatetruecolor($pw, $ph);
+        imagecopyresampled($proxy, $im, 0, 0, 0, 0, $pw, $ph, $w, $h);
+
+        // Sampel warna latar dari bingkai tepi luar (3% tepi sekeliling)
+        $ring = max(2, (int)round(min($pw, $ph) * 0.03));
+        $bgRs = [];
+        $bgGs = [];
+        $bgBs = [];
+        $bgLums = [];
+
+        for ($x = 0; $x < $pw; $x++) {
+            for ($k = 0; $k < $ring; $k++) {
+                foreach ([$k, $ph - 1 - $k] as $yy) {
+                    $rgb = imagecolorat($proxy, $x, $yy);
+                    $r = ($rgb >> 16) & 0xFF;
+                    $g = ($rgb >> 8) & 0xFF;
+                    $b = $rgb & 0xFF;
+                    $bgRs[] = $r;
+                    $bgGs[] = $g;
+                    $bgBs[] = $b;
+                    $bgLums[] = (int)(($r * 299 + $g * 587 + $b * 114) / 1000);
+                }
+            }
+        }
+        for ($y = $ring; $y < $ph - $ring; $y++) {
+            for ($k = 0; $k < $ring; $k++) {
+                foreach ([$k, $pw - 1 - $k] as $xx) {
+                    $rgb = imagecolorat($proxy, $xx, $y);
+                    $r = ($rgb >> 16) & 0xFF;
+                    $g = ($rgb >> 8) & 0xFF;
+                    $b = $rgb & 0xFF;
+                    $bgRs[] = $r;
+                    $bgGs[] = $g;
+                    $bgBs[] = $b;
+                    $bgLums[] = (int)(($r * 299 + $g * 587 + $b * 114) / 1000);
+                }
+            }
+        }
+
+        if (empty($bgLums)) {
+            imagedestroy($proxy);
+            return null;
+        }
+
+        sort($bgRs);
+        sort($bgGs);
+        sort($bgBs);
+        sort($bgLums);
+        $cnt = count($bgLums);
+        $mid = intdiv($cnt, 2);
+        $bgR = $bgRs[$mid];
+        $bgG = $bgGs[$mid];
+        $bgB = $bgBs[$mid];
+        $bgLum = $bgLums[$mid];
+        $bgIqr = max(6, $bgLums[(int)($cnt * 0.75)] - $bgLums[(int)($cnt * 0.25)]);
+
+        // VALIDASI 1: Bingkai terluar HARUS homogen (latar belakang polos scanner/meja, BUKAN isi paspor/dokumen penuh!).
+        // Jika gambar sudah di-crop presisi (seperti hasil Preview WIA), tepi luar berisi teks/motif paspor -> JANGAN warp!
+        if ($bgIqr > 36) {
+            imagedestroy($proxy);
+            return null;
+        }
+        $uniformBorderPx = 0;
+        for ($i = 0; $i < $cnt; $i++) {
+            $bd = abs($bgRs[$i] - $bgR) + abs($bgGs[$i] - $bgG) + abs($bgBs[$i] - $bgB);
+            $bl = abs($bgLums[$i] - $bgLum);
+            if ($bd <= 48 && $bl <= 26) {
+                $uniformBorderPx++;
+            }
+        }
+        if (($uniformBorderPx / max(1, $cnt)) < 0.72) {
+            imagedestroy($proxy);
+            return null;
+        }
+
+        // VALIDASI 2: Minimal 3 dari 4 sudut terluar bingkai gambar harus cocok dengan warna latar belakang
+        $cornerOffsets = [
+            [1, 1],
+            [$pw - 2, 1],
+            [$pw - 2, $ph - 2],
+            [1, $ph - 2]
+        ];
+        $bgCornerHits = 0;
+        foreach ($cornerOffsets as [$ccx, $ccy]) {
+            $crgb = imagecolorat($proxy, $ccx, $ccy);
+            $cr = ($crgb >> 16) & 0xFF;
+            $cg = ($crgb >> 8) & 0xFF;
+            $cb = $crgb & 0xFF;
+            $clum = (int)(($cr * 299 + $cg * 587 + $cb * 114) / 1000);
+            if ((abs($cr - $bgR) + abs($cg - $bgG) + abs($cb - $bgB)) <= 54 && abs($clum - $bgLum) <= 30) {
+                $bgCornerHits++;
+            }
+        }
+        if ($bgCornerHits < 3) {
+            imagedestroy($proxy);
+            return null;
+        }
+
+        $distThresh = max(38, min(110, (int)round($bgIqr * 2.6 + 28)));
+        $lumThresh  = max(20, min(68, (int)round($bgIqr * 1.8 + 16)));
+
+        // Bangun peta biner foreground (objek dokumen) & simpan luminance untuk cek kekasaran latar luar
+        $mask = array_fill(0, $pw * $ph, 0);
+        $proxyLums = array_fill(0, $pw * $ph, 0);
+        $fgCount = 0;
+        for ($y = 0; $y < $ph; $y++) {
+            $rowOff = $y * $pw;
+            for ($x = 0; $x < $pw; $x++) {
+                $rgb = imagecolorat($proxy, $x, $y);
+                $r = ($rgb >> 16) & 0xFF;
+                $g = ($rgb >> 8) & 0xFF;
+                $b = $rgb & 0xFF;
+                $lum = (int)(($r * 299 + $g * 587 + $b * 114) / 1000);
+                $proxyLums[$rowOff + $x] = $lum;
+                $cDist = abs($r - $bgR) + abs($g - $bgG) + abs($b - $bgB);
+                $lDist = abs($lum - $bgLum);
+
+                if ($cDist >= $distThresh || $lDist >= $lumThresh) {
+                    $mask[$rowOff + $x] = 1;
+                    $fgCount++;
+                }
+            }
+        }
+        imagedestroy($proxy);
+
+        $totalPx = $pw * $ph;
+        if ($fgCount < (int)($totalPx * 0.14) || $fgCount > (int)($totalPx * 0.94)) {
+            return null;
+        }
+
+        // Morphological closing (dilasi 1x lalu erosi 1x) untuk menutup celah teks/kertas putih di dalam dokumen
+        $dilated = $mask;
+        for ($y = 1; $y < $ph - 1; $y++) {
+            $rowOff = $y * $pw;
+            for ($x = 1; $x < $pw - 1; $x++) {
+                if ($mask[$rowOff + $x] === 1) continue;
+                if (
+                    $mask[$rowOff + $x - 1] || $mask[$rowOff + $x + 1] ||
+                    $mask[$rowOff - $pw + $x] || $mask[$rowOff + $pw + $x]
+                ) {
+                    $dilated[$rowOff + $x] = 1;
+                }
+            }
+        }
+        $closed = $dilated;
+        for ($y = 1; $y < $ph - 1; $y++) {
+            $rowOff = $y * $pw;
+            for ($x = 1; $x < $pw - 1; $x++) {
+                if ($dilated[$rowOff + $x] === 0) continue;
+                if (
+                    !$dilated[$rowOff + $x - 1] || !$dilated[$rowOff + $x + 1] ||
+                    !$dilated[$rowOff - $pw + $x] || !$dilated[$rowOff + $pw + $x]
+                ) {
+                    $closed[$rowOff + $x] = 0;
+                }
+            }
+        }
+
+        // Cari komponen terhubung terbesar (BFS) agar bintik/debu kecil diabaikan
+        $visited = array_fill(0, $totalPx, 0);
+        $bestComp = [];
+        $bestSize = 0;
+
+        for ($idx = 0; $idx < $totalPx; $idx++) {
+            if ($closed[$idx] !== 1 || $visited[$idx] !== 0) {
+                continue;
+            }
+            $queue = [$idx];
+            $visited[$idx] = 1;
+            $head = 0;
+            $compBoundary = [];
+
+            while ($head < count($queue)) {
+                $cur = $queue[$head++];
+                $cx = $cur % $pw;
+                $cy = intdiv($cur, $pw);
+                $isEdge = ($cx === 0 || $cy === 0 || $cx === $pw - 1 || $cy === $ph - 1);
+
+                // 4-neighbors
+                if ($cx > 0) {
+                    $n = $cur - 1;
+                    if ($closed[$n] === 1) {
+                        if ($visited[$n] === 0) { $visited[$n] = 1; $queue[] = $n; }
+                    } else { $isEdge = true; }
+                }
+                if ($cx < $pw - 1) {
+                    $n = $cur + 1;
+                    if ($closed[$n] === 1) {
+                        if ($visited[$n] === 0) { $visited[$n] = 1; $queue[] = $n; }
+                    } else { $isEdge = true; }
+                }
+                if ($cy > 0) {
+                    $n = $cur - $pw;
+                    if ($closed[$n] === 1) {
+                        if ($visited[$n] === 0) { $visited[$n] = 1; $queue[] = $n; }
+                    } else { $isEdge = true; }
+                }
+                if ($cy < $ph - 1) {
+                    $n = $cur + $pw;
+                    if ($closed[$n] === 1) {
+                        if ($visited[$n] === 0) { $visited[$n] = 1; $queue[] = $n; }
+                    } else { $isEdge = true; }
+                }
+
+                if ($isEdge) {
+                    $compBoundary[] = [$cx, $cy];
+                }
+            }
+
+            $cSize = count($queue);
+            if ($cSize > $bestSize) {
+                $bestSize = $cSize;
+                $bestComp = $compBoundary;
+            }
+        }
+
+        if ($bestSize < (int)($totalPx * 0.14) || count($bestComp) < 16) {
+            return null;
+        }
+
+        // VALIDASI 3: Komponen dokumen utama harus mencakup mayoritas piksel foreground (>= 72%).
+        // Jika banyak fragmen foreground tersebar di luar komponen utama (misal teks paspor & MRZ di luar foto wajah),
+        // maka komponen tersebut BUKAN dokumen utuh, melainkan sub-bagian paspor -> TOLAK!
+        if (($bestSize / max(1, $fgCount)) < 0.72) {
+            return null;
+        }
+
+        // Hitung Convex Hull (Andrew's Monotone Chain)
+        $hull = self::computeConvexHull($bestComp);
+        if (count($hull) < 4) {
+            return null;
+        }
+
+        // Reduksi Convex Hull menjadi tepat 4 titik sudut terkuat dengan membuang simpul ber-luas segitiga terkecil
+        $quadProxy = self::reduceHullToQuad($hull);
+        if (count($quadProxy) !== 4) {
+            return null;
+        }
+
+        $ordered = self::orderQuadCorners($quadProxy);
+
+        // Validasi bentuk segiempat (luas, kepadatan/solidity, sudut dalam, rasio sisi)
+        $quadArea = self::polygonArea($ordered);
+        if ($quadArea < $totalPx * 0.16 || $quadArea > $totalPx * 0.97) {
+            return null;
+        }
+        // Dokumen persegi panjang nyata harus padat (bukan bercak foto wajah / bentuk tidak beraturan)
+        $solidity = $bestSize / max(1.0, $quadArea);
+        if ($solidity < 0.76) {
+            return null;
+        }
+
+        // Validasi 4 sudut dalam: harus mendekati siku-siku (72° s/d 108°) agar tidak pernah memelintir ekstrem
+        for ($i = 0; $i < 4; $i++) {
+            $prev = $ordered[($i + 3) % 4];
+            $curr = $ordered[$i];
+            $next = $ordered[($i + 1) % 4];
+            $ang = self::cornerAngleDeg($prev, $curr, $next);
+            if ($ang < 72.0 || $ang > 108.0) {
+                return null;
+            }
+        }
+
+        // Hitung kemiringan (skew angle) & distorsi perspektif (trapesium)
+        [$tl, $tr, $br, $bl] = $ordered;
+        $topAng   = abs(rad2deg(atan2($tr[1] - $tl[1], $tr[0] - $tl[0])));
+        $botAng   = abs(rad2deg(atan2($br[1] - $bl[1], $br[0] - $bl[0])));
+        $leftAng  = abs(90.0 - abs(rad2deg(atan2($bl[1] - $tl[1], $bl[0] - $tl[0]))));
+        $rightAng = abs(90.0 - abs(rad2deg(atan2($br[1] - $tr[1], $br[0] - $tr[0]))));
+        $maxSkewDeg = max($topAng, $botAng, $leftAng, $rightAng);
+
+        // Kemiringan dokumen nyata dari scanner/foto jarang melebihi 32°; di atas itu biasanya deteksi keliru
+        if ($maxSkewDeg > 32.0) {
+            return null;
+        }
+
+        // Sisi atas & bawah (serta kiri & kanan) pada dokumen persegi panjang harus miring searah (konsisten)
+        $topSigned = rad2deg(atan2($tr[1] - $tl[1], $tr[0] - $tl[0]));
+        $botSigned = rad2deg(atan2($br[1] - $bl[1], $br[0] - $bl[0]));
+        if (abs($topSigned - $botSigned) > 14.0) {
+            return null;
+        }
+
+        $topLen = hypot($tr[0] - $tl[0], $tr[1] - $tl[1]);
+        $botLen = hypot($br[0] - $bl[0], $br[1] - $bl[1]);
+        $leftLen = hypot($bl[0] - $tl[0], $bl[1] - $tl[1]);
+        $rightLen = hypot($br[0] - $tr[0], $br[1] - $tr[1]);
+
+        $wDiffRatio = abs($topLen - $botLen) / max(1.0, max($topLen, $botLen));
+        $hDiffRatio = abs($leftLen - $rightLen) / max(1.0, max($leftLen, $rightLen));
+        $perspDistortion = max($wDiffRatio, $hDiffRatio);
+
+        if ($perspDistortion > 0.22) {
+            return null;
+        }
+
+        // Jika objek sudah menempel pada 3 atau 4 sisi bingkai gambar dan nyaris lurus (< 3°), biarkan apa adanya
+        $edgeTolX = max(3.0, $pw * 0.03);
+        $edgeTolY = max(3.0, $ph * 0.03);
+        $touchCount = 0;
+        if (min($tl[0], $bl[0]) <= $edgeTolX) $touchCount++;
+        if (max($tr[0], $br[0]) >= $pw - 1 - $edgeTolX) $touchCount++;
+        if (min($tl[1], $tr[1]) <= $edgeTolY) $touchCount++;
+        if (max($bl[1], $br[1]) >= $ph - 1 - $edgeTolY) $touchCount++;
+        if ($touchCount >= 3 && $maxSkewDeg < 3.0) {
+            return null;
+        }
+
+        // Skala kembali ke piksel asli + padding aman tipis 1.2% keluar dari pusat agar teks tepi tidak terpotong
+        $cx = ($tl[0] + $tr[0] + $br[0] + $bl[0]) / 4.0;
+        $cy = ($tl[1] + $tr[1] + $br[1] + $bl[1]) / 4.0;
+        $invScaleX = $w / (float)$pw;
+        $invScaleY = $h / (float)$ph;
+        $padFactor = 1.012;
+
+        $origPoints = [];
+        foreach ($ordered as $pt) {
+            $px = $cx + ($pt[0] - $cx) * $padFactor;
+            $py = $cy + ($pt[1] - $cy) * $padFactor;
+            $ox = max(0.0, min((float)($w - 1), $px * $invScaleX));
+            $oy = max(0.0, min((float)($h - 1), $py * $invScaleY));
+            $origPoints[] = ['x' => round($ox, 2), 'y' => round($oy, 2)];
+        }
+
+        // Lakukan auto perspective warp hanya bila objek benar-benar miring >= 1.8° ATAU distorsi >= 3% ATAU ada margin latar >= 12%
+        $areaRatio = $quadArea / max(1.0, (float)$totalPx);
+        $shouldWarp = ($maxSkewDeg >= 1.8) || ($perspDistortion >= 0.03) || ($areaRatio <= 0.88);
+
+        return [
+            'points' => $origPoints,
+            'skew_deg' => round($maxSkewDeg, 2),
+            'distortion' => round($perspDistortion, 4),
+            'area_ratio' => round($areaRatio, 4),
+            'should_warp' => $shouldWarp,
+            'width' => $w,
+            'height' => $h
+        ];
+    }
+
+    /**
+     * Lakukan transformasi perspektif (Homography Warp + Bilinear Interpolation) dari 4 sudut [TL, TR, BR, BL]
+     * menjadi gambar dokumen persegi panjang yang lurus dan presisi.
+     */
+    public static function perspectiveWarpGd($im, array $points, int $maxOutputDim = 1200)
+    {
+        if ((!is_resource($im) && !($im instanceof \GdImage)) || count($points) !== 4) {
+            return $im;
+        }
+        $srcW = imagesx($im);
+        $srcH = imagesy($im);
+        if ($srcW < 40 || $srcH < 40) {
+            return $im;
+        }
+
+        // Normalisasi format titik [['x'=>..,'y'=>..], ...] dan urutkan [TL, TR, BR, BL]
+        $rawPairs = [];
+        foreach ($points as $p) {
+            $px = is_array($p) ? floatval($p['x'] ?? $p[0] ?? 0) : 0.0;
+            $py = is_array($p) ? floatval($p['y'] ?? $p[1] ?? 0) : 0.0;
+            $rawPairs[] = [
+                max(0.0, min((float)($srcW - 1), $px)),
+                max(0.0, min((float)($srcH - 1), $py))
+            ];
+        }
+        [$tl, $tr, $br, $bl] = self::orderQuadCorners($rawPairs);
+
+        $topW = hypot($tr[0] - $tl[0], $tr[1] - $tl[1]);
+        $botW = hypot($br[0] - $bl[0], $br[1] - $bl[1]);
+        $leftH = hypot($bl[0] - $tl[0], $bl[1] - $tl[1]);
+        $rightH = hypot($br[0] - $tr[0], $br[1] - $tr[1]);
+
+        $outW = (int)round(max($topW, $botW));
+        $outH = (int)round(max($leftH, $rightH));
+        if ($outW < 40 || $outH < 40) {
+            return $im;
+        }
+
+        // Batasi dimensi output agar hasil tajam, cepat, dan ideal untuk kompresi ukuran kecil
+        $maxSide = max($outW, $outH);
+        if ($maxSide > $maxOutputDim) {
+            $r = $maxOutputDim / (float)$maxSide;
+            $outW = max(40, (int)round($outW * $r));
+            $outH = max(40, (int)round($outH * $r));
+        }
+
+        // Matriks homografi H: (dst u, v) -> (src x, y)
+        $dstCorners = [
+            [0.0, 0.0],
+            [(float)($outW - 1), 0.0],
+            [(float)($outW - 1), (float)($outH - 1)],
+            [0.0, (float)($outH - 1)]
+        ];
+        $srcCorners = [$tl, $tr, $br, $bl];
+
+        $H = self::computeHomographyMatrix($dstCorners, $srcCorners);
+        if ($H === null) {
+            return $im;
+        }
+
+        [$h0, $h1, $h2, $h3, $h4, $h5, $h6, $h7] = $H;
+
+        $out = imagecreatetruecolor($outW, $outH);
+        $white = imagecolorallocate($out, 255, 255, 255);
+        imagefilledrectangle($out, 0, 0, $outW - 1, $outH - 1, $white);
+
+        $maxX = $srcW - 1;
+        $maxY = $srcH - 1;
+
+        for ($v = 0; $v < $outH; $v++) {
+            $h1v2 = $h1 * $v + $h2;
+            $h4v5 = $h4 * $v + $h5;
+            $h7v1 = $h7 * $v + 1.0;
+
+            for ($u = 0; $u < $outW; $u++) {
+                $denom = $h6 * $u + $h7v1;
+                if ($denom == 0.0) continue;
+                $invD = 1.0 / $denom;
+                $sx = ($h0 * $u + $h1v2) * $invD;
+                $sy = ($h3 * $u + $h4v5) * $invD;
+
+                if ($sx < 0.0 || $sy < 0.0 || $sx > $maxX || $sy > $maxY) {
+                    continue;
+                }
+
+                // Interpolasi Bilinear untuk tepi huruf & garis yang halus dan presisi
+                $x0 = (int)$sx;
+                $y0 = (int)$sy;
+                $x1 = ($x0 < $maxX) ? $x0 + 1 : $maxX;
+                $y1 = ($y0 < $maxY) ? $y0 + 1 : $maxY;
+                $fx = $sx - $x0;
+                $fy = $sy - $y0;
+
+                $c00 = imagecolorat($im, $x0, $y0);
+                $c10 = imagecolorat($im, $x1, $y0);
+                $c01 = imagecolorat($im, $x0, $y1);
+                $c11 = imagecolorat($im, $x1, $y1);
+
+                $w00 = (1.0 - $fx) * (1.0 - $fy);
+                $w10 = $fx * (1.0 - $fy);
+                $w01 = (1.0 - $fx) * $fy;
+                $w11 = $fx * $fy;
+
+                $r = (int)(
+                    (($c00 >> 16) & 0xFF) * $w00 +
+                    (($c10 >> 16) & 0xFF) * $w10 +
+                    (($c01 >> 16) & 0xFF) * $w01 +
+                    (($c11 >> 16) & 0xFF) * $w11 + 0.5
+                );
+                $g = (int)(
+                    (($c00 >> 8) & 0xFF) * $w00 +
+                    (($c10 >> 8) & 0xFF) * $w10 +
+                    (($c01 >> 8) & 0xFF) * $w01 +
+                    (($c11 >> 8) & 0xFF) * $w11 + 0.5
+                );
+                $b = (int)(
+                    ($c00 & 0xFF) * $w00 +
+                    ($c10 & 0xFF) * $w10 +
+                    ($c01 & 0xFF) * $w01 +
+                    ($c11 & 0xFF) * $w11 + 0.5
+                );
+
+                imagesetpixel($out, $u, $v, ($r << 16) | ($g << 8) | $b);
+            }
+        }
+
+        imagedestroy($im);
+        return $out;
+    }
+
+    private static function computeConvexHull(array $points): array
+    {
+        usort($points, static function ($a, $b) {
+            return ($a[0] === $b[0]) ? ($a[1] <=> $b[1]) : ($a[0] <=> $b[0]);
+        });
+        $cross = static function ($o, $a, $b): int {
+            return ($a[0] - $o[0]) * ($b[1] - $o[1]) - ($a[1] - $o[1]) * ($b[0] - $o[0]);
+        };
+
+        $lower = [];
+        foreach ($points as $p) {
+            while (count($lower) >= 2 && $cross($lower[count($lower) - 2], $lower[count($lower) - 1], $p) <= 0) {
+                array_pop($lower);
+            }
+            $lower[] = $p;
+        }
+        $upper = [];
+        for ($i = count($points) - 1; $i >= 0; $i--) {
+            $p = $points[$i];
+            while (count($upper) >= 2 && $cross($upper[count($upper) - 2], $upper[count($upper) - 1], $p) <= 0) {
+                array_pop($upper);
+            }
+            $upper[] = $p;
+        }
+        array_pop($lower);
+        array_pop($upper);
+        return array_merge($lower, $upper);
+    }
+
+    private static function reduceHullToQuad(array $hull): array
+    {
+        $pts = array_values($hull);
+        while (count($pts) > 4) {
+            $n = count($pts);
+            $minIdx = 0;
+            $minArea = INF;
+            for ($i = 0; $i < $n; $i++) {
+                $prev = $pts[($i + $n - 1) % $n];
+                $curr = $pts[$i];
+                $next = $pts[($i + 1) % $n];
+                $area2 = abs(
+                    ($prev[0] * ($curr[1] - $next[1])) +
+                    ($curr[0] * ($next[1] - $prev[1])) +
+                    ($next[0] * ($prev[1] - $curr[1]))
+                );
+                if ($area2 < $minArea) {
+                    $minArea = $area2;
+                    $minIdx = $i;
+                }
+            }
+            array_splice($pts, $minIdx, 1);
+        }
+        return $pts;
+    }
+
+    private static function orderQuadCorners(array $pts): array
+    {
+        // Urutkan berdasarkan sudut dari titik tengah agar tidak menyilang, lalu pilih TL/TR/BR/BL
+        $cx = 0.0;
+        $cy = 0.0;
+        foreach ($pts as $p) {
+            $cx += $p[0];
+            $cy += $p[1];
+        }
+        $cx /= 4.0;
+        $cy /= 4.0;
+
+        usort($pts, static function ($a, $b) use ($cx, $cy) {
+            return atan2($a[1] - $cy, $a[0] - $cx) <=> atan2($b[1] - $cy, $b[0] - $cx);
+        });
+
+        // Cari sudut kiri-atas (x + y terkecil) lalu rotasi urutan searah jarum jam: TL, TR, BR, BL
+        $tlIdx = 0;
+        $minSum = INF;
+        foreach ($pts as $i => $p) {
+            $s = $p[0] + $p[1];
+            if ($s < $minSum) {
+                $minSum = $s;
+                $tlIdx = $i;
+            }
+        }
+        return [
+            $pts[$tlIdx],
+            $pts[($tlIdx + 1) % 4],
+            $pts[($tlIdx + 2) % 4],
+            $pts[($tlIdx + 3) % 4]
+        ];
+    }
+
+    private static function polygonArea(array $pts): float
+    {
+        $n = count($pts);
+        $sum = 0.0;
+        for ($i = 0; $i < $n; $i++) {
+            $j = ($i + 1) % $n;
+            $sum += ($pts[$i][0] * $pts[$j][1]) - ($pts[$j][0] * $pts[$i][1]);
+        }
+        return abs($sum) * 0.5;
+    }
+
+    private static function cornerAngleDeg(array $a, array $b, array $c): float
+    {
+        $ux = $a[0] - $b[0];
+        $uy = $a[1] - $b[1];
+        $vx = $c[0] - $b[0];
+        $vy = $c[1] - $b[1];
+        $mag = hypot($ux, $uy) * hypot($vx, $vy);
+        if ($mag < 1e-6) return 0.0;
+        $cos = max(-1.0, min(1.0, ($ux * $vx + $uy * $vy) / $mag));
+        return rad2deg(acos($cos));
+    }
+
+    /**
+     * Selesaikan sistem linear 8x8 untuk matriks homografi H (dari 4 pasang titik).
+     */
+    private static function computeHomographyMatrix(array $from, array $to): ?array
+    {
+        $A = [];
+        $b = [];
+        for ($i = 0; $i < 4; $i++) {
+            [$u, $v] = $from[$i];
+            [$x, $y] = $to[$i];
+            $A[] = [$u, $v, 1.0, 0.0, 0.0, 0.0, -$x * $u, -$x * $v];
+            $b[] = $x;
+            $A[] = [0.0, 0.0, 0.0, $u, $v, 1.0, -$y * $u, -$y * $v];
+            $b[] = $y;
+        }
+
+        // Eliminasi Gauss dengan partial pivoting
+        $n = 8;
+        for ($col = 0; $col < $n; $col++) {
+            $pivot = $col;
+            $maxVal = abs($A[$col][$col]);
+            for ($row = $col + 1; $row < $n; $row++) {
+                $val = abs($A[$row][$col]);
+                if ($val > $maxVal) {
+                    $maxVal = $val;
+                    $pivot = $row;
+                }
+            }
+            if ($maxVal < 1e-9) {
+                return null;
+            }
+            if ($pivot !== $col) {
+                [$A[$col], $A[$pivot]] = [$A[$pivot], $A[$col]];
+                [$b[$col], $b[$pivot]] = [$b[$pivot], $b[$col]];
+            }
+            $diag = $A[$col][$col];
+            for ($j = $col; $j < $n; $j++) {
+                $A[$col][$j] /= $diag;
+            }
+            $b[$col] /= $diag;
+
+            for ($row = 0; $row < $n; $row++) {
+                if ($row === $col) continue;
+                $factor = $A[$row][$col];
+                if ($factor == 0.0) continue;
+                for ($j = $col; $j < $n; $j++) {
+                    $A[$row][$j] -= $factor * $A[$col][$j];
+                }
+                $b[$row] -= $factor * $b[$col];
+            }
+        }
+        return $b;
+    }
+
+    /**
+     * Putar GD Image berdasarkan derajat searah jarum jam (90 = kanan, -90/270 = kiri, 180 = balik).
+     */
+    public static function rotateGdImage($im, int $clockwiseDegrees)
+    {
+        if (!is_resource($im) && !($im instanceof \GdImage)) {
+            return $im;
+        }
+        $norm = (($clockwiseDegrees % 360) + 360) % 360;
+        if ($norm === 0) {
+            return $im;
+        }
+        // imagerotate() menggunakan sudut berlawanan arah jarum jam (CCW)
+        $ccwAngle = (360 - $norm) % 360;
+        $white = imagecolorallocate($im, 255, 255, 255);
+        $rotated = @imagerotate($im, (float)$ccwAngle, $white);
+        if ($rotated !== false) {
+            imagedestroy($im);
+            return $rotated;
+        }
+        return $im;
     }
 
     /**
@@ -595,15 +1286,151 @@ class BiovisaProcessor
     }
 
     /**
-     * Perbaiki kontras/kecerahan ringan setelah crop scan.
+     * Penjernihan & Pencerahan Dokumen Maksimal (Auto White-Balance, Levels Stretch, Gamma Lift, & Unsharp Mask)
+     * agar hasil scan/upload tampak terang, bersih, tajam, dan mudah dibaca meski ukuran file kecil (<= 50 KB).
      */
-    public static function refineScannedDocument($im)
+    public static function refineScannedDocument($im, string $catKey = 'paspor')
     {
         if (!is_resource($im) && !($im instanceof \GdImage)) {
             return $im;
         }
-        @imagefilter($im, IMG_FILTER_CONTRAST, -10);
-        @imagefilter($im, IMG_FILTER_BRIGHTNESS, 3);
+        $w = imagesx($im);
+        $h = imagesy($im);
+        if ($w < 20 || $h < 20) {
+            return $im;
+        }
+
+        $isPortraitPhoto = (strtolower($catKey) === 'foto');
+
+        // 1. Jika dimensi terlalu raksasa (> 1500px), perkecil dulu agar filter pixel & unsharp mask sangat cepat & bersih
+        $maxWorkDim = $isPortraitPhoto ? 1200 : 1400;
+        if (max($w, $h) > $maxWorkDim) {
+            $ratio = $maxWorkDim / (float)max($w, $h);
+            $nw = max(40, (int)round($w * $ratio));
+            $nh = max(40, (int)round($h * $ratio));
+            $resized = imagecreatetruecolor($nw, $nh);
+            $white = imagecolorallocate($resized, 255, 255, 255);
+            imagefilledrectangle($resized, 0, 0, $nw - 1, $nh - 1, $white);
+            imagecopyresampled($resized, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
+            imagedestroy($im);
+            $im = $resized;
+            $w = $nw;
+            $h = $nh;
+        }
+
+        // 2. Bangun histogram RGB (sampling cepat) untuk Auto White-Point & Black-Point
+        $histR = array_fill(0, 256, 0);
+        $histG = array_fill(0, 256, 0);
+        $histB = array_fill(0, 256, 0);
+        $step = max(1, (int)floor(min($w, $h) / 180));
+        $sampleCount = 0;
+
+        for ($y = 0; $y < $h; $y += $step) {
+            for ($x = 0; $x < $w; $x += $step) {
+                $rgb = imagecolorat($im, $x, $y);
+                $histR[($rgb >> 16) & 0xFF]++;
+                $histG[($rgb >> 8) & 0xFF]++;
+                $histB[$rgb & 0xFF]++;
+                $sampleCount++;
+            }
+        }
+
+        if ($sampleCount > 100) {
+            $findPct = static function (array $hist, int $total, float $pct): int {
+                $target = (int)round($total * $pct);
+                $acc = 0;
+                for ($i = 0; $i < 256; $i++) {
+                    $acc += $hist[$i];
+                    if ($acc >= $target) return $i;
+                }
+                return 255;
+            };
+
+            $lowPct  = $isPortraitPhoto ? 0.01 : 0.015;
+            $highPct = $isPortraitPhoto ? 0.99 : 0.965;
+
+            $loR = $findPct($histR, $sampleCount, $lowPct);
+            $loG = $findPct($histG, $sampleCount, $lowPct);
+            $loB = $findPct($histB, $sampleCount, $lowPct);
+            $hiR = $findPct($histR, $sampleCount, $highPct);
+            $hiG = $findPct($histG, $sampleCount, $highPct);
+            $hiB = $findPct($histB, $sampleCount, $highPct);
+
+            // Gunakan pendekatan seimbang agar warna alami terjaga (foto paspor & stempel tidak pudar)
+            $loCommon = min($loR, $loG, $loB);
+            $hiCommon = max($hiR, $hiG, $hiB);
+
+            // Blend per-channel (untuk hilangkan kusam/kuning kertas scan) dengan common levels
+            $blend = $isPortraitPhoto ? 0.25 : 0.55;
+            $minR = (int)round($loCommon * (1 - $blend) + $loR * $blend);
+            $minG = (int)round($loCommon * (1 - $blend) + $loG * $blend);
+            $minB = (int)round($loCommon * (1 - $blend) + $loB * $blend);
+
+            $maxR = max($minR + 30, (int)round($hiCommon * (1 - $blend) + $hiR * $blend));
+            $maxG = max($minG + 30, (int)round($hiCommon * (1 - $blend) + $hiG * $blend));
+            $maxB = max($minB + 30, (int)round($hiCommon * (1 - $blend) + $hiB * $blend));
+
+            // Jangan tarik terlalu agresif bila gambar sudah sangat terang & kontras tinggi
+            $minR = min($minR, 42);
+            $minG = min($minG, 42);
+            $minB = min($minB, 42);
+            $maxR = max($maxR, 175);
+            $maxG = max($maxG, 175);
+            $maxB = max($maxB, 175);
+
+            // Gamma < 1.0 mengangkat kecerahan midtones agar kertas/dokumen tampak lebih terang & jernih
+            $gamma = $isPortraitPhoto ? 0.94 : 0.87;
+            $strength = $isPortraitPhoto ? 0.55 : 0.82;
+
+            $buildLut = static function (int $lo, int $hi) use ($gamma, $strength): array {
+                $lut = [];
+                $span = max(1.0, (float)($hi - $lo));
+                for ($i = 0; $i < 256; $i++) {
+                    $norm = max(0.0, min(1.0, ($i - $lo) / $span));
+                    $mapped = pow($norm, $gamma) * 255.0;
+                    $val = $i * (1.0 - $strength) + $mapped * $strength;
+                    $lut[$i] = max(0, min(255, (int)round($val)));
+                }
+                return $lut;
+            };
+
+            $lutR = $buildLut($minR, $maxR);
+            $lutG = $buildLut($minG, $maxG);
+            $lutB = $buildLut($minB, $maxB);
+
+            for ($y = 0; $y < $h; $y++) {
+                for ($x = 0; $x < $w; $x++) {
+                    $rgb = imagecolorat($im, $x, $y);
+                    $nr = $lutR[($rgb >> 16) & 0xFF];
+                    $ng = $lutG[($rgb >> 8) & 0xFF];
+                    $nb = $lutB[$rgb & 0xFF];
+                    imagesetpixel($im, $x, $y, ($nr << 16) | ($ng << 8) | $nb);
+                }
+            }
+        } else {
+            @imagefilter($im, IMG_FILTER_CONTRAST, -10);
+            @imagefilter($im, IMG_FILTER_BRIGHTNESS, 6);
+        }
+
+        // 3. Penajaman Unsharp Mask ringan agar teks paspor, MRZ, dan stempel tetap tajam meski dikompres <= 50 KB
+        if (function_exists('imageconvolution')) {
+            if ($isPortraitPhoto) {
+                $sharpenMatrix = [
+                    [ 0.0, -0.5,  0.0],
+                    [-0.5,  6.0, -0.5],
+                    [ 0.0, -0.5,  0.0]
+                ];
+                @imageconvolution($im, $sharpenMatrix, 4.0, 0);
+            } else {
+                $sharpenMatrix = [
+                    [ 0.0, -1.0,  0.0],
+                    [-1.0,  9.5, -1.0],
+                    [ 0.0, -1.0,  0.0]
+                ];
+                @imageconvolution($im, $sharpenMatrix, 5.5, 0);
+            }
+        }
+
         return $im;
     }
 
@@ -827,6 +1654,8 @@ class BiovisaProcessor
 
     /**
      * Kompres dan simpan GD Image menjadi file JPG sesuai batas ukuran kategori ($minKB s/d $maxKB).
+     * Memilih kombinasi resolusi + kualitas JPEG progresif terbaik (Q >= 72 bila memungkinkan)
+     * agar gambar tetap sangat jernih dan tidak pecah/buram meskipun ukuran file kecil (<= 50 KB).
      */
     public static function saveGdAs50KbJpg($im, string $outputPath, float $minKB = 42.0, float $maxKB = 49.5, bool $padIfUnderMin = true): array
     {
@@ -834,66 +1663,96 @@ class BiovisaProcessor
         $maxBytes = intval(floor($maxKB * 1024));
         $minBytes = intval(floor($minKB * 1024));
 
-        $bestBlob = null;
-        $bestQuality = 85;
-
-        // 1. Binary search kualitas JPEG dari 15 s/d 96
-        $low = 15;
-        $high = 96;
-
-        while ($low <= $high) {
-            $mid = intval(($low + $high) / 2);
-            ob_start();
-            imagejpeg($im, null, $mid);
-            $blob = ob_get_clean();
-            $len = strlen($blob);
-
-            if ($len <= $maxBytes) {
-                $bestBlob = $blob;
-                $bestQuality = $mid;
-                $low = $mid + 1;
-            } else {
-                $high = $mid - 1;
-            }
-        }
-
-        // 2. Jika pada kualitas terendah masih > maxBytes, perkecil dimensi gambar bertahap
-        $scaleFactor = 0.88;
-        while ($bestBlob === null && $scaleFactor >= 0.35) {
-            $w = imagesx($im);
-            $h = imagesy($im);
-            $newW = max(400, intval($w * $scaleFactor));
-            $newH = max(400, intval($h * $scaleFactor));
-
-            $scaled = imagecreatetruecolor($newW, $newH);
-            $white = imagecolorallocate($scaled, 255, 255, 255);
-            imagefilledrectangle($scaled, 0, 0, $newW - 1, $newH - 1, $white);
-            imagecopyresampled($scaled, $im, 0, 0, 0, 0, $newW, $newH, $w, $h);
-
-            $l = 20;
-            $hQ = 92;
-            while ($l <= $hQ) {
-                $m = intval(($l + $hQ) / 2);
+        $encodeBestAtGd = static function ($gdImg, int $limitBytes, int $minQ = 18, int $maxQ = 96): array {
+            @imageinterlace($gdImg, true); // Progressive JPEG lebih hemat ~5-10% byte sehingga kualitas bisa lebih tinggi
+            $low = $minQ;
+            $high = $maxQ;
+            $bestB = null;
+            $bestQ = $minQ;
+            while ($low <= $high) {
+                $mid = intval(($low + $high) / 2);
                 ob_start();
-                imagejpeg($scaled, null, $m);
+                imagejpeg($gdImg, null, $mid);
                 $blob = ob_get_clean();
-                if (strlen($blob) <= $maxBytes) {
-                    $bestBlob = $blob;
-                    $bestQuality = $m;
-                    $l = $m + 1;
+                if (strlen($blob) <= $limitBytes) {
+                    $bestB = $blob;
+                    $bestQ = $mid;
+                    $low = $mid + 1;
                 } else {
-                    $hQ = $m - 1;
+                    $high = $mid - 1;
                 }
             }
+            return ['blob' => $bestB, 'quality' => $bestQ];
+        };
 
-            imagedestroy($scaled);
-            $scaleFactor -= 0.12;
+        $w = imagesx($im);
+        $h = imagesy($im);
+        $bestBlob = null;
+        $bestQuality = 0;
+
+        // 1. Cek kualitas di dimensi asli dulu
+        $origTry = $encodeBestAtGd($im, $maxBytes, 18, 96);
+        if ($origTry['blob'] !== null) {
+            $bestBlob = $origTry['blob'];
+            $bestQuality = $origTry['quality'];
+        }
+
+        // 2. Jika kualitas di dimensi asli masih < 72 (rawan artefak blok/buram pada file <= 50 KB)
+        //    atau gagal muat <= maxBytes, coba turunkan dimensi bertahap untuk mendapatkan kualitas JPEG tinggi (Q >= 74)
+        $targetMinCrispQuality = ($maxKB <= 55.0) ? 72 : 80;
+        if ($bestBlob === null || $bestQuality < $targetMinCrispQuality) {
+            $maxDimCap = ($maxKB <= 55.0) ? 1020 : (($maxKB <= 110.0) ? 1280 : 1520);
+            $startScale = (max($w, $h) > $maxDimCap) ? ($maxDimCap / (float)max($w, $h)) : 0.86;
+            $scales = [
+                $startScale,
+                $startScale * 0.84,
+                $startScale * 0.70,
+                $startScale * 0.58,
+                $startScale * 0.46,
+                $startScale * 0.36
+            ];
+
+            foreach ($scales as $sf) {
+                if ($sf >= 0.99 || $sf < 0.20) continue;
+                $newW = max(180, intval(round($w * $sf)));
+                $newH = max(180, intval(round($h * $sf)));
+                if (max($newW, $newH) < 360) continue;
+                if ($newW >= $w && $newH >= $h) continue;
+
+                $scaled = imagecreatetruecolor($newW, $newH);
+                $white = imagecolorallocate($scaled, 255, 255, 255);
+                imagefilledrectangle($scaled, 0, 0, $newW - 1, $newH - 1, $white);
+                imagecopyresampled($scaled, $im, 0, 0, 0, 0, $newW, $newH, $w, $h);
+
+                // Penajaman mikro pasca-downscale agar teks tetap jernih
+                if (function_exists('imageconvolution')) {
+                    $microSharp = [
+                        [ 0.0, -0.4,  0.0],
+                        [-0.4,  5.6, -0.4],
+                        [ 0.0, -0.4,  0.0]
+                    ];
+                    @imageconvolution($scaled, $microSharp, 4.0, 0);
+                }
+
+                $try = $encodeBestAtGd($scaled, $maxBytes, 24, 94);
+                imagedestroy($scaled);
+
+                if ($try['blob'] !== null && ($bestBlob === null || $try['quality'] > $bestQuality)) {
+                    $bestBlob = $try['blob'];
+                    $bestQuality = $try['quality'];
+                    if ($bestQuality >= $targetMinCrispQuality) {
+                        break;
+                    }
+                }
+            }
         }
 
         if ($bestBlob === null) {
+            @imageinterlace($im, true);
             ob_start();
-            imagejpeg($im, null, 15);
+            imagejpeg($im, null, 18);
             $bestBlob = ob_get_clean();
+            $bestQuality = 18;
         }
 
         // 3. Jika ukuran hasil < $minBytes (misal 32 KB) dan opsi strict_50kb_padding aktif,

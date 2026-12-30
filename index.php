@@ -470,8 +470,8 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                                 <button type="button" class="btn btn-charcoal" onclick="openScannerModal('', document.getElementById('bulk-doc-category').value)">
                                      Dari Scanner (Driver Aktif)
                                 </button>
-                                <button type="button" class="btn btn-outline" onclick="syncGDriveSevenDocs()">
-                                     Sinkron 7 Folder GDrive
+                                <button type="button" class="btn btn-outline" onclick="syncGDriveSevenDocs()" title="Upload semua berkas lokal yang belum ada di Google Drive & tarik berkas GDrive ke server (2-Arah)">
+                                    ☁️ Sinkron 2-Arah GDrive (7 Folder)
                                 </button>
                             </div>
                         </div>
@@ -970,14 +970,20 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             <div class="form-grid" style="grid-template-columns: 1.2fr 1fr;">
                 <div id="modal-preview-img-panel" class="modal-preview-img-panel">
                     <div id="modal-preview-doc-label" class="modal-preview-doc-label">Dokumen: Biovisa (maks 50 KB)</div>
-                    <div class="modal-img-crop-host">
+                    <div class="modal-img-crop-host" id="modal-img-crop-host">
                         <img id="modal-img" src="" alt="Preview dokumen" crossorigin="anonymous">
+                        <div id="persp-overlay" class="persp-overlay" hidden></div>
                     </div>
                     <div id="modal-img-zoom-hint" class="modal-img-hint">Klik gambar untuk memperbesar (Zoom In/Out)</div>
-                    <div id="modal-crop-toolbar" class="modal-crop-toolbar">
+                    <div id="modal-crop-toolbar" class="modal-crop-toolbar" style="display:flex; flex-wrap:wrap; gap:6px; justify-content:center;">
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-rotate-left" onclick="rotateModalImage(-90)" title="Putar gambar 90 derajat ke kiri (berlawanan arah jarum jam)">↺ Putar Kiri 90°</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-rotate-right" onclick="rotateModalImage(90)" title="Putar gambar 90 derajat ke kanan (searah jarum jam)">↻ Putar Kanan 90°</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-rotate-180" onclick="rotateModalImage(180)" title="Putar balik gambar 180 derajat">⇅ Putar 180°</button>
                         <button type="button" class="btn btn-outline btn-sm" id="btn-start-crop" onclick="startManualCrop()">✂ Crop Manual</button>
-                        <button type="button" class="btn btn-outline btn-sm" id="btn-auto-crop" onclick="applyAutoCropDoc()">✦ Auto-Crop Dokumen</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-start-persp" onclick="startPerspectiveCrop()" title="Tarik 4 titik sudut dokumen yang miring agar lurus presisi dan jernih">◰ Perspektif 4-Titik</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-auto-crop" onclick="applyAutoCropDoc()" title="Otomatis meluruskan dokumen miring, menjernihkan & mencerahkan gambar">✦ Auto Perspektif &amp; Jernih</button>
                         <button type="button" class="btn btn-gold btn-sm" id="btn-apply-crop" style="display:none;" onclick="applyManualCrop()">Terapkan Crop &amp; Kompres</button>
+                        <button type="button" class="btn btn-gold btn-sm" id="btn-apply-persp" style="display:none;" onclick="applyPerspectiveCrop()">Terapkan Perspektif &amp; Jernih</button>
                         <button type="button" class="btn btn-charcoal btn-sm" id="btn-cancel-crop" style="display:none;" onclick="cancelManualCrop()">Batal</button>
                     </div>
                     <div id="modal-crop-hint" class="modal-img-hint crop-mode-only" hidden>Geser / ubah ukuran kotak crop, lalu klik Terapkan. File dikompres ulang sesuai batas kategori Siskohat.</div>
@@ -1056,7 +1062,7 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             <div class="verification-panel" id="scanner-driver-status-box" style="margin-bottom:14px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                     <div>
-                        <div style="font-size:11.5px; font-weight:800; color:var(--text-secondary);">STATUS DRIVER SCANNER KOMPUTER:</div>
+                        <div style="font-size:11.5px; font-weight:800; color:var(--text-secondary);">STATUS DRIVER SCANNER KOMPUTER INI:</div>
                         <div id="scanner-driver-status-text" style="font-size:13px; font-weight:800; color:var(--pure-black); margin-top:2px;">
                              Memeriksa driver scanner yang aktif di komputer ini...
                         </div>
@@ -1064,6 +1070,24 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                     <button type="button" class="btn btn-outline btn-sm" onclick="refreshActiveScannerDrivers()">
                         🔄 Deteksi Ulang Driver Scanner
                     </button>
+                </div>
+                <div id="scanner-agent-download-box" style="display:none; margin-top:12px; padding:12px 14px; border-radius:10px; background:#FFFBEB; border:1px solid #E5C787; color:#5C4209;">
+                    <div style="font-size:12.5px; font-weight:800; margin-bottom:4px;">
+                        💻 Jalankan Agen Scanner di Komputer Ini (Agar Jendela Scan Muncul di Layar Anda, Bukan di Server)
+                    </div>
+                    <div style="font-size:11.5px; line-height:1.5; margin-bottom:10px; color:#6B5014;">
+                        1. Klik tombol di bawah untuk mengunduh <b>SILAHUT_Scanner_Agent.bat</b> (tanpa install, tanpa Laragon).<br>
+                        2. Klik 2x file tersebut di komputer ini dan biarkan jendela hitamnya terbuka (boleh di-minimize).<br>
+                        3. Klik <b>🔄 Deteksi Ulang Driver Scanner</b> — driver scanner komputer ini akan langsung terbaca.
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                        <a href="api.php?action=download_scanner_agent" download="SILAHUT_Scanner_Agent.bat" id="btn-download-scanner-agent" class="btn btn-gold btn-sm" style="text-decoration:none;">
+                            ⬇️ Unduh Agen Scanner Komputer Ini (.BAT)
+                        </a>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="refreshActiveScannerDrivers()">
+                            ✅ Saya Sudah Jalankan, Cek Ulang
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -1839,7 +1863,8 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                 const isChecked = uiState.selectedIds.has(r.id) ? 'checked' : '';
                 const slug = r.lembaga_slug || '';
                 const slugParam = slug ? '&lembaga=' + encodeURIComponent(slug) : '';
-                const imgUrl = 'api.php?action=download_file&inline=1&file=' + encodeURIComponent(r.filename) + slugParam + '&t=' + encodeURIComponent(r.processed_at || '');
+                const cacheVer = encodeURIComponent((r.processed_at || '') + '_' + (r.size_kb || '') + (uiState.lastDocBustTs ? ('_' + uiState.lastDocBustTs) : ''));
+                const imgUrl = 'api.php?action=download_file&cat=biovisa&inline=1&file=' + encodeURIComponent(r.filename) + slugParam + '&t=' + cacheVer;
                 const dlUrl  = 'api.php?action=download_file&file=' + encodeURIComponent(r.filename) + slugParam;
                 const sizeKb = parseFloat(r.size_kb || 0);
                 const sizeBadge = sizeKb <= 50
@@ -1926,8 +1951,11 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             }
 
             grid.innerHTML = items.map(r => {
-                const imgUrl = 'api.php?action=download_file&inline=1&file=' + encodeURIComponent(r.filename) + '&t=' + encodeURIComponent(r.processed_at || '');
-                const dlUrl  = 'api.php?action=download_file&file=' + encodeURIComponent(r.filename);
+                const slug = r.lembaga_slug || (appState.active_lembaga && appState.active_lembaga.slug) || '';
+                const slugParam = slug ? '&lembaga=' + encodeURIComponent(slug) : '';
+                const cacheVer = encodeURIComponent((r.processed_at || '') + '_' + (r.size_kb || '') + (uiState.lastDocBustTs ? ('_' + uiState.lastDocBustTs) : ''));
+                const imgUrl = 'api.php?action=download_file&cat=biovisa&inline=1&file=' + encodeURIComponent(r.filename) + slugParam + '&t=' + cacheVer;
+                const dlUrl  = 'api.php?action=download_file&file=' + encodeURIComponent(r.filename) + slugParam;
                 const srcInfo = getRecordSourceEmailInfo(r);
 
                 return `
@@ -2412,9 +2440,10 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             imgEl.dataset.zoomed = '0';
             imgEl.onclick = function() { toggleImageZoom(imgEl); };
             const slugParam = lembagaQueryParam(uiState.currentModalLembagaSlug);
+            const cacheVer = encodeURIComponent((rec.processed_at || '') + '_' + (activeSizeKb || '') + (uiState.lastDocBustTs ? ('_' + uiState.lastDocBustTs) : ''));
             const resolvedPreviewUrl = (typeof window.__resolveBiovisaImgUrl === 'function')
                 ? window.__resolveBiovisaImgUrl(activeFilename, false, initialCat)
-                : ('api.php?action=download_file&cat=' + encodeURIComponent(initialCat) + '&inline=1&file=' + encodeURIComponent(activeFilename) + slugParam + '&t=' + Date.now());
+                : ('api.php?action=download_file&cat=' + encodeURIComponent(initialCat) + '&inline=1&file=' + encodeURIComponent(activeFilename) + slugParam + '&t=' + cacheVer);
 
             imgEl.onerror = async function() {
                 imgEl.onerror = null;
@@ -2430,7 +2459,8 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                     const fbInfo = map[fallbackDef.key];
                     uiState.modalPreviewCategory = fallbackDef.key;
                     updateModalPreviewDocLabel(fallbackDef.key);
-                    imgEl.src = 'api.php?action=download_file&cat=' + encodeURIComponent(fallbackDef.key) + '&inline=1&file=' + encodeURIComponent(fbInfo.filename) + slugParam + '&t=' + Date.now();
+                    const fbVer = encodeURIComponent((rec.processed_at || '') + '_' + (fbInfo.size_kb || '') + (uiState.lastDocBustTs ? ('_' + uiState.lastDocBustTs) : ''));
+                    imgEl.src = 'api.php?action=download_file&cat=' + encodeURIComponent(fallbackDef.key) + '&inline=1&file=' + encodeURIComponent(fbInfo.filename) + slugParam + '&t=' + fbVer;
                 }
             };
             imgEl.src = resolvedPreviewUrl;
@@ -2440,9 +2470,12 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             dlBtn.setAttribute('download', activeFilename);
 
             const gdBtn = document.getElementById('modal-gdrive-btn');
-            if (rec.gdrive_uploaded && rec.gdrive_url) {
+            const activeGdUrl = (activeDocInfo && activeDocInfo.gdrive_url)
+                ? activeDocInfo.gdrive_url
+                : ((initialCat === 'biovisa' && rec.gdrive_url) ? rec.gdrive_url : '');
+            if (activeGdUrl) {
                 gdBtn.style.display = 'inline-flex';
-                gdBtn.href = rec.gdrive_url;
+                gdBtn.href = activeGdUrl;
             } else {
                 gdBtn.style.display = 'none';
             }
@@ -2521,18 +2554,26 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                 const maxKb = getCategoryMaxKb(d.key);
                 const info = map[d.key] || { exists: false };
                 const isReady = !!info.exists;
+                const docVer = encodeURIComponent((rec.processed_at || '') + '_' + (info.size_kb || '') + (uiState.lastDocBustTs ? ('_' + uiState.lastDocBustTs) : ''));
                 const previewUrl = isReady
                     ? (typeof window.__resolveBiovisaImgUrl === 'function'
                         ? window.__resolveBiovisaImgUrl(info.filename, false, d.key)
-                        : `api.php?action=download_file&cat=${encodeURIComponent(d.key)}&inline=1&file=${encodeURIComponent(info.filename)}${slugQ}&t=${Date.now()}`)
+                        : `api.php?action=download_file&cat=${encodeURIComponent(d.key)}&inline=1&file=${encodeURIComponent(info.filename)}${slugQ}&t=${docVer}`)
                     : '';
                 return `
                     <div class="modal-doc7-card ${isReady ? 'ready' : 'blocked'}">
-                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
                             <strong style="font-size:12px; color:var(--pure-black);">${escapeHtml(d.label)} <span style="font-weight:600;color:var(--text-secondary);">(maks ${maxKb} KB)</span></strong>
-                            <span class="badge ${isReady ? 'badge-gold' : 'badge-outline'}" style="font-size:10.5px;">
-                                ${isReady ? ('✓ Siap (' + escapeHtml(info.size_kb) + ' KB)') : '⊘ Kosong (Diblokir & Lewati)'}
-                            </span>
+                            <div style="display:flex; gap:4px; align-items:center;">
+                                ${isReady && (info.gdrive_synced || info.gdrive_url) ? (
+                                    info.gdrive_url
+                                        ? `<a href="${escapeHtml(info.gdrive_url)}" target="_blank" class="badge badge-outline" style="font-size:10px; color:var(--success); border-color:var(--success); text-decoration:none;" title="Tersimpan di Google Drive — klik untuk membuka">☁ GDrive ↗</a>`
+                                        : `<span class="badge badge-outline" style="font-size:10px; color:var(--success); border-color:var(--success);" title="Tersimpan di Google Drive">☁ GDrive</span>`
+                                ) : ''}
+                                <span class="badge ${isReady ? 'badge-gold' : 'badge-outline'}" style="font-size:10.5px;">
+                                    ${isReady ? ('✓ Siap (' + escapeHtml(info.size_kb) + ' KB)') : '⊘ Kosong (Diblokir & Lewati)'}
+                                </span>
+                            </div>
                         </div>
                         <div style="font-size:11px; color:var(--text-secondary); margin-bottom:8px; font-family:Consolas,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                             ${isReady ? escapeHtml(info.filename) : 'Belum ada file — Pilih Dari Komputer atau Scanner'}
@@ -2588,11 +2629,12 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                     sizeEl.textContent = `${info.size_kb} KB — batas maks ${getCategoryMaxKb(cleanCat)} KB`;
                 }
                 const slugQ = lembagaQueryParam(getModalRecordLembagaSlug(rec));
+                const docVer = encodeURIComponent((rec.processed_at || '') + '_' + ((info && info.size_kb) || rec.size_kb || '') + (uiState.lastDocBustTs ? ('_' + uiState.lastDocBustTs) : ''));
                 if (typeof window.__resolveBiovisaImgUrl === 'function') {
                     targetUrl = window.__resolveBiovisaImgUrl(activeFilename, false, cleanCat);
                     dlUrl = window.__resolveBiovisaImgUrl(activeFilename, true, cleanCat);
                 } else if (activeFilename) {
-                    targetUrl = `api.php?action=download_file&cat=${encodeURIComponent(cleanCat)}&inline=1&file=${encodeURIComponent(activeFilename)}${slugQ}&t=${Date.now()}`;
+                    targetUrl = `api.php?action=download_file&cat=${encodeURIComponent(cleanCat)}&inline=1&file=${encodeURIComponent(activeFilename)}${slugQ}&t=${docVer}`;
                     dlUrl = `api.php?action=download_file&cat=${encodeURIComponent(cleanCat)}&file=${encodeURIComponent(activeFilename)}${slugQ}`;
                 }
             }
@@ -2618,6 +2660,20 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                 dlBtn.href = dlUrl;
                 if (activeFilename) dlBtn.setAttribute('download', activeFilename);
             }
+            const gdBtn = document.getElementById('modal-gdrive-btn');
+            if (gdBtn && rec) {
+                const map2 = getRecSevenDocsMap(rec);
+                const info2 = map2[cleanCat];
+                const catGdUrl = (info2 && info2.gdrive_url)
+                    ? info2.gdrive_url
+                    : ((cleanCat === 'biovisa' && rec.gdrive_url) ? rec.gdrive_url : '');
+                if (catGdUrl) {
+                    gdBtn.style.display = 'inline-flex';
+                    gdBtn.href = catGdUrl;
+                } else {
+                    gdBtn.style.display = 'none';
+                }
+            }
         }
 
         function toggleSevenDocsManagerPanel() {
@@ -2640,6 +2696,7 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                 const data = await res.json();
                 await loadAppStatus();
                 if (data.ok) {
+                    uiState.lastDocBustTs = Date.now();
                     showToast(data.message || 'Dokumen berhasil disimpan!');
                     openPreviewModal((data.record && data.record.id) ? data.record.id : recId, catKey);
                 } else {
@@ -2765,37 +2822,172 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             document.getElementById('modal-scanner').classList.remove('open');
         }
 
+        const LOCAL_SCANNER_AGENT_URL = 'http://127.0.0.1:18575';
+
+        function isCurrentHostLocalhost() {
+            const h = String(location.hostname || '').toLowerCase();
+            return (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '');
+        }
+
+        function isGithubPagesStaticMode() {
+            return (typeof window.__resolveBiovisaImgUrl === 'function');
+        }
+
+        function base64ToJpegFile(base64Str, filename) {
+            const clean = String(base64Str || '').replace(/^data:[^;]+;base64,/, '');
+            const bin = atob(clean);
+            const len = bin.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+                bytes[i] = bin.charCodeAt(i);
+            }
+            return new File([bytes], filename || ('scan_' + Date.now() + '.jpg'), { type: 'image/jpeg' });
+        }
+
+        async function fetchWithTimeout(url, options = {}, timeoutMs = 2000) {
+            const ctrl = new AbortController();
+            const tId = setTimeout(() => ctrl.abort(), timeoutMs);
+            try {
+                return await fetch(url, { ...options, signal: ctrl.signal });
+            } finally {
+                clearTimeout(tId);
+            }
+        }
+
+        async function enumerateBrowserUvcDevices() {
+            const list = [];
+            try {
+                if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+                    const mDevs = await navigator.mediaDevices.enumerateDevices();
+                    mDevs.filter(d => d.kind === 'videoinput').forEach((vd, idx) => {
+                        list.push({
+                            id: '__UVC_SCANNER__:' + (vd.deviceId || idx),
+                            name: vd.label || ('Scanner Kamera / USB Imaging #' + (idx + 1)),
+                            manufacturer: 'USB Video / Document Scanner',
+                            driver_type: 'Direct Browser USB Imaging',
+                            source: 'uvc'
+                        });
+                    });
+                }
+            } catch (e) {}
+            return list;
+        }
+
+        async function captureBrowserUvcToFile(camId, filename) {
+            const constraints = {
+                video: camId
+                    ? { deviceId: { exact: camId }, width: { ideal: 1600 }, height: { ideal: 1200 } }
+                    : { width: { ideal: 1600 }, height: { ideal: 1200 } }
+            };
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            try {
+                const video = document.createElement('video');
+                video.srcObject = stream;
+                video.muted = true;
+                await video.play();
+                await new Promise(r => setTimeout(r, 450));
+                const c = document.createElement('canvas');
+                c.width = video.videoWidth || 1280;
+                c.height = video.videoHeight || 960;
+                c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+                const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.92));
+                return new File([blob], filename || ('uvc_scan_' + Date.now() + '.jpg'), { type: 'image/jpeg' });
+            } finally {
+                stream.getTracks().forEach(t => t.stop());
+            }
+        }
+
         async function refreshActiveScannerDrivers() {
             const statusText = document.getElementById('scanner-driver-status-text');
             const devSelect  = document.getElementById('scanner-device-select');
-            statusText.textContent = ' Membaca daftar driver scanner (WIA / TWAIN) yang aktif di komputer ini...';
+            const agentBox   = document.getElementById('scanner-agent-download-box');
+            statusText.textContent = ' Memeriksa Agen Scanner & driver WIA/TWAIN pada komputer ini...';
             statusText.style.color = 'var(--pure-black)';
-            devSelect.innerHTML = `<option value=""> Memindai driver scanner aktif...</option>`;
+            devSelect.innerHTML = `<option value=""> Memindai driver scanner aktif di komputer ini...</option>`;
+            if (agentBox) agentBox.style.display = 'none';
 
+            uiState.scannerTransport = 'need_agent';
+            uiState.localScannerHost = '';
+
+            const populateSelect = (devices, allowDialogOption) => {
+                let opts = '';
+                devices.forEach((d, idx) => {
+                    const mfg = d.manufacturer ? ` (${d.manufacturer})` : '';
+                    opts += `<option value="${escapeHtml(d.id || '')}" ${idx === 0 ? 'selected' : ''}> [Driver Aktif] ${escapeHtml(d.name)}${escapeHtml(mfg)} — ${escapeHtml(d.driver_type || 'WIA/TWAIN')}</option>`;
+                });
+                if (allowDialogOption) {
+                    opts += `<option value="__DIALOG__" ${devices.length === 0 ? 'selected' : ''}>🪟 Dialog Pemilih Driver Scanner Bawaan Windows (Komputer Ini)</option>`;
+                } else if (devices.length === 0) {
+                    opts = `<option value="" selected>⚠️ Jalankan SILAHUT_Scanner_Agent.bat di komputer ini terlebih dahulu</option>`;
+                }
+                devSelect.innerHTML = opts;
+            };
+
+            // 1. PRIORITAS UTAMA: Hubungi Agen Scanner Lokal di komputer pengguna ini (http://127.0.0.1:18575)
+            //    Berlaku baik saat diakses dari komputer klien LAN, Cloud GitHub Pages, maupun komputer server.
             try {
-                const res = await fetch('api.php?action=list_scanners&_t=' + Date.now());
-                const data = await res.json();
-                const devices = (data && Array.isArray(data.devices)) ? data.devices : [];
-
-                if (devices.length > 0) {
-                    statusText.textContent = `✅ Ditemukan ${devices.length} Driver Scanner Aktif pada komputer ini`;
-                    statusText.style.color = 'var(--success)';
-                    let opts = '';
-                    devices.forEach((d, idx) => {
-                        const mfg = d.manufacturer ? ` (${d.manufacturer})` : '';
-                        opts += `<option value="${escapeHtml(d.id || '')}" ${idx === 0 ? 'selected' : ''}> [Driver Aktif] ${escapeHtml(d.name)}${escapeHtml(mfg)} — ${escapeHtml(d.driver_type || 'WIA/TWAIN')}</option>`;
-                    });
-                    opts += `<option value="__DIALOG__">🪟 Dialog Pemilih Driver Scanner Bawaan Windows (WIA / TWAIN)</option>`;
-                    devSelect.innerHTML = opts;
-                } else {
-                    statusText.textContent = ' Tidak ada scanner yang terdeteksi menyala otomatis — Gunakan Dialog Driver Scanner Windows atau pastikan kabel USB scanner menyala (ON)';
-                    statusText.style.color = 'var(--warning)';
-                    devSelect.innerHTML = `<option value="__DIALOG__" selected>🪟 Gunakan Driver Scanner Default Windows (Dialog WIA / TWAIN Aktif)</option>`;
+                const agRes = await fetchWithTimeout(LOCAL_SCANNER_AGENT_URL + '/list_scanners?_t=' + Date.now(), {
+                    method: 'GET',
+                    mode: 'cors'
+                }, 2000);
+                if (agRes.ok) {
+                    const agData = await agRes.json();
+                    if (agData && agData.ok) {
+                        uiState.scannerTransport = 'local_agent';
+                        uiState.localScannerHost = agData.hostname || 'Komputer Ini';
+                        const devices = Array.isArray(agData.devices) ? agData.devices : [];
+                        if (agentBox) agentBox.style.display = 'none';
+                        if (devices.length > 0) {
+                            statusText.textContent = `✅ Terhubung ke Agen Scanner [${uiState.localScannerHost}] — Ditemukan ${devices.length} Driver Scanner Aktif`;
+                            statusText.style.color = 'var(--success)';
+                        } else {
+                            statusText.textContent = `✅ Terhubung ke Agen Scanner [${uiState.localScannerHost}] — Gunakan Dialog Scanner Windows atau nyalakan kabel USB scanner`;
+                            statusText.style.color = 'var(--warning)';
+                        }
+                        populateSelect(devices, true);
+                        return;
+                    }
                 }
             } catch (e) {
-                statusText.textContent = ' Pastikan layanan lokal aktif untuk mengakses driver hardware scanner Windows.';
+                // Agen lokal 127.0.0.1:18575 belum aktif di komputer ini -> lanjut ke pengecekan berikutnya
+            }
+
+            // 2. Jika petugas sedang membuka langsung dari komputer Server (localhost / 127.0.0.1) dan bukan GitHub Pages
+            if (isCurrentHostLocalhost() && !isGithubPagesStaticMode()) {
+                try {
+                    const res = await fetch('api.php?action=list_scanners&_t=' + Date.now());
+                    const data = await res.json();
+                    if (data && data.ok && !data.is_remote_client) {
+                        uiState.scannerTransport = 'server_local';
+                        uiState.localScannerHost = data.hostname || 'Komputer Lokal';
+                        const devices = Array.isArray(data.devices) ? data.devices : [];
+                        if (agentBox) agentBox.style.display = 'none';
+                        if (devices.length > 0) {
+                            statusText.textContent = `✅ Ditemukan ${devices.length} Driver Scanner Aktif pada komputer ini (${uiState.localScannerHost})`;
+                            statusText.style.color = 'var(--success)';
+                        } else {
+                            statusText.textContent = ' Tidak ada scanner menyala otomatis — Gunakan Dialog Driver Scanner Windows atau nyalakan scanner';
+                            statusText.style.color = 'var(--warning)';
+                        }
+                        populateSelect(devices, true);
+                        return;
+                    }
+                } catch (e) {}
+            }
+
+            // 3. Komputer klien (LAN / GitHub Pages) yang belum menjalankan SILAHUT_Scanner_Agent.bat:
+            //    JANGAN memanggil scanner milik server! Tampilkan panduan unduh Agen Scanner lokal + cek kamera USB browser.
+            uiState.scannerTransport = 'need_agent';
+            if (agentBox) agentBox.style.display = 'block';
+            const uvcDevices = await enumerateBrowserUvcDevices();
+            if (uvcDevices.length > 0) {
+                statusText.textContent = `⚠️ Agen Scanner WIA/TWAIN belum aktif di komputer ini (tersedia ${uvcDevices.length} kamera USB browser). Untuk scanner Epson/Fujitsu/Canon, jalankan Agen Scanner di bawah.`;
+                statusText.style.color = 'var(--warning)';
+                populateSelect(uvcDevices, false);
+            } else {
+                statusText.textContent = '⚠️ Agen Scanner Lokal belum berjalan di komputer ini — Unduh & jalankan SILAHUT_Scanner_Agent.bat di bawah agar jendela scan muncul di komputer Anda.';
                 statusText.style.color = 'var(--danger)';
-                devSelect.innerHTML = `<option value="__DIALOG__" selected>🪟 Driver Scanner Default Windows (WIA / TWAIN)</option>`;
+                populateSelect([], false);
             }
         }
 
@@ -2807,69 +2999,171 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             const dpi        = parseInt(document.getElementById('scanner-dpi-select').value || '150', 10);
             const colorMode  = document.getElementById('scanner-color-select').value || 'color';
             const btn        = document.getElementById('btn-start-hardware-scan');
+            const agentBox   = document.getElementById('scanner-agent-download-box');
 
             const rec = (appState.records || []).find(r => r.id === recId);
             const useDialog = (scanMode === 'dialog' || devId === '__DIALOG__');
+            const scanMaxKb = getCategoryMaxKb(catKey);
+            const targetFileName = rec
+                ? `${rec.nama || 'JAMAAH'}_${rec.paspor || 'SCAN'}.jpg`
+                : `JAMAAH_SCAN_${Date.now()}.jpg`;
+
+            // Cek jika komputer klien belum menjalankan Agen Scanner (dan bukan kamera USB browser)
+            if (!devId.startsWith('__UVC_SCANNER__:') && uiState.scannerTransport !== 'local_agent' && uiState.scannerTransport !== 'server_local') {
+                if (agentBox) {
+                    agentBox.style.display = 'block';
+                    agentBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+                showToast('Jalankan SILAHUT_Scanner_Agent.bat di komputer ini terlebih dahulu, lalu klik "Deteksi Ulang Driver Scanner".', true);
+                return;
+            }
 
             const origText = btn.innerHTML;
             btn.disabled = true;
-            const scanMaxKb = getCategoryMaxKb(catKey);
-            btn.innerHTML = ` Membaca dari Driver Scanner & Mengompres <= ${scanMaxKb} KB...`;
-            showToast(' Mode Foto aktif: scanner mengambil area objek dokumen saja (bukan full halaman). Letakkan dokumen di tengah kaca scanner.');
+            btn.innerHTML = ` Memindai dari Scanner Komputer Ini & Mengompres <= ${scanMaxKb} KB...`;
+            showToast(' Mode Foto aktif: jendela/proses scan berjalan di komputer ini. Letakkan dokumen di kaca scanner.');
 
             try {
-                const res = await fetch('api.php?action=scan_jamaah_doc', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        id: recId,
-                        nama: rec ? rec.nama : 'JAMAAH',
-                        paspor: rec ? rec.paspor : '',
-                        category: catKey,
-                        device_id: devId === '__DIALOG__' ? '' : devId,
-                        use_dialog: useDialog,
-                        dpi: dpi,
-                        color_mode: colorMode,
-                        scan_profile: 'photo'
-                    })
-                });
-                const data = await res.json();
+                let data = null;
+
+                // JALUR A: Kamera / USB Document Scanner langsung dari Browser komputer klien
+                if (devId.startsWith('__UVC_SCANNER__:')) {
+                    const camId = devId.replace('__UVC_SCANNER__:', '');
+                    const fileObj = await captureBrowserUvcToFile(camId, targetFileName);
+                    const fd = new FormData();
+                    fd.append('action', 'upload_jamaah_doc');
+                    fd.append('id', recId);
+                    fd.append('category', catKey);
+                    fd.append('file', fileObj);
+                    fd.append('from_client_scanner', '1');
+                    fd.append('scanner_name', 'USB Document Camera Browser');
+                    fd.append('client_hostname', 'Browser Lokal');
+                    const upRes = await fetch('api.php?action=upload_jamaah_doc', { method: 'POST', body: fd });
+                    data = await upRes.json();
+
+                // JALUR B: Agen Scanner Lokal di komputer klien/petugas (http://127.0.0.1:18575/scan)
+                //          Dialog WIA & pembacaan hardware 100% terjadi di komputer petugas, lalu hasil JPG dikirim ke server!
+                } else if (uiState.scannerTransport === 'local_agent') {
+                    const agRes = await fetch(LOCAL_SCANNER_AGENT_URL + '/scan', {
+                        method: 'POST',
+                        mode: 'cors',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            device_id: devId === '__DIALOG__' ? '' : devId,
+                            use_dialog: useDialog,
+                            dpi: dpi,
+                            color_mode: colorMode,
+                            scan_profile: 'photo'
+                        })
+                    });
+                    const agData = await agRes.json();
+                    if (!agData || !agData.ok || !agData.base64) {
+                        showToast((agData && agData.error) || 'Pemindaian dibatalkan atau gagal pada scanner komputer ini.', true);
+                        return;
+                    }
+
+                    btn.innerHTML = ` Mengunggah, Menjernihkan & Mengompres <= ${scanMaxKb} KB...`;
+                    const scanFile = base64ToJpegFile(agData.base64, targetFileName);
+                    const fd = new FormData();
+                    fd.append('action', 'upload_jamaah_doc');
+                    fd.append('id', recId);
+                    fd.append('category', catKey);
+                    fd.append('file', scanFile);
+                    fd.append('from_client_scanner', '1');
+                    if (useDialog) {
+                        // Hormati kotak seleksi Preview yang sudah diatur presisi oleh user di jendela WIA!
+                        fd.append('preserve_scan_crop', '1');
+                    }
+                    fd.append('scanner_name', agData.scanner_name || 'Scanner Komputer Lokal');
+                    fd.append('client_hostname', agData.hostname || uiState.localScannerHost || 'Komputer Klien');
+
+                    const upRes = await fetch('api.php?action=upload_jamaah_doc', {
+                        method: 'POST',
+                        body: fd
+                    });
+                    data = await upRes.json();
+
+                // JALUR C: Petugas duduk langsung di Komputer Server (localhost)
+                } else {
+                    const res = await fetch('api.php?action=scan_jamaah_doc', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            id: recId,
+                            nama: rec ? rec.nama : 'JAMAAH',
+                            paspor: rec ? rec.paspor : '',
+                            category: catKey,
+                            device_id: devId === '__DIALOG__' ? '' : devId,
+                            use_dialog: useDialog,
+                            preserve_scan_crop: useDialog,
+                            dpi: dpi,
+                            color_mode: colorMode,
+                            scan_profile: 'photo'
+                        })
+                    });
+                    data = await res.json();
+                }
+
                 await loadAppStatus();
 
                 if (data && data.ok) {
+                    uiState.lastDocBustTs = Date.now();
                     playNotificationSound();
-                    showToast(data.message || `✅ Berhasil scan dokumen (${data.size_kb} KB <= ${scanMaxKb} KB)!`);
+                    const resSizeKb = data.size_kb || (data.saved && data.saved[0] ? data.saved[0].size_kb : '');
+                    showToast(data.message || `✅ Berhasil scan dokumen (${resSizeKb} KB <= ${scanMaxKb} KB)!`);
                     closeScannerModal();
                     const targetId = (data.record && data.record.id) ? data.record.id : recId;
                     if (targetId) {
                         openPreviewModal(targetId, catKey);
                     }
                 } else {
+                    if (data && data.is_remote_client && agentBox) {
+                        uiState.scannerTransport = 'need_agent';
+                        agentBox.style.display = 'block';
+                    }
                     showToast((data && data.error) || 'Gagal memindai dari driver scanner.', true);
                 }
             } catch (err) {
-                showToast('Gagal berkomunikasi dengan driver scanner: ' + err.message, true);
+                if (uiState.scannerTransport === 'local_agent') {
+                    uiState.scannerTransport = 'need_agent';
+                    if (agentBox) agentBox.style.display = 'block';
+                    showToast('Koneksi ke Agen Scanner lokal (127.0.0.1:18575) terputus. Pastikan jendela SILAHUT_Scanner_Agent.bat masih terbuka di komputer ini.', true);
+                } else {
+                    showToast('Gagal berkomunikasi dengan driver scanner: ' + err.message, true);
+                }
             } finally {
                 btn.disabled = false;
                 btn.innerHTML = origText;
             }
         }
 
-        function setModalCropUi(active) {
+        function setModalCropUi(active, mode = 'crop') {
             uiState.modalCropActive = !!active;
+            uiState.modalCropMode = active ? mode : '';
             const panel = document.getElementById('modal-preview-img-panel');
             const hintZoom = document.getElementById('modal-img-zoom-hint');
             const hintCrop = document.getElementById('modal-crop-hint');
             const btnStart = document.getElementById('btn-start-crop');
+            const btnPersp = document.getElementById('btn-start-persp');
             const btnAuto = document.getElementById('btn-auto-crop');
             const btnApply = document.getElementById('btn-apply-crop');
+            const btnApplyPersp = document.getElementById('btn-apply-persp');
             const btnCancel = document.getElementById('btn-cancel-crop');
-            if (panel) panel.classList.toggle('crop-active', !!active);
+            if (panel) panel.classList.toggle('crop-active', !!active && mode === 'crop');
             if (hintZoom) hintZoom.hidden = !!active;
-            if (hintCrop) hintCrop.hidden = !active;
+            if (hintCrop) {
+                hintCrop.hidden = !active;
+                if (active && mode === 'perspective') {
+                    hintCrop.textContent = 'Tarik ke-4 titik sudut (1: Kiri Atas, 2: Kanan Atas, 3: Kanan Bawah, 4: Kiri Bawah) tepat ke ujung dokumen, lalu klik Terapkan Perspektif & Jernih.';
+                } else {
+                    hintCrop.textContent = 'Geser / ubah ukuran kotak crop, lalu klik Terapkan. File otomatis dijernihkan & dikompres sesuai batas kategori Siskohat.';
+                }
+            }
             if (btnStart) btnStart.style.display = active ? 'none' : '';
+            if (btnPersp) btnPersp.style.display = active ? 'none' : '';
             if (btnAuto) btnAuto.style.display = active ? 'none' : '';
-            if (btnApply) btnApply.style.display = active ? 'inline-flex' : 'none';
+            if (btnApply) btnApply.style.display = (active && mode === 'crop') ? 'inline-flex' : 'none';
+            if (btnApplyPersp) btnApplyPersp.style.display = (active && mode === 'perspective') ? 'inline-flex' : 'none';
             if (btnCancel) btnCancel.style.display = active ? 'inline-flex' : 'none';
         }
 
@@ -2880,8 +3174,19 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             }
         }
 
+        function cancelPerspectiveCropQuiet() {
+            uiState.perspPoints = null;
+            uiState.perspActive = false;
+            const ov = document.getElementById('persp-overlay');
+            if (ov) {
+                ov.hidden = true;
+                ov.innerHTML = '';
+            }
+        }
+
         function cancelManualCropQuiet() {
             destroyModalCropper();
+            cancelPerspectiveCropQuiet();
             setModalCropUi(false);
             const imgEl = document.getElementById('modal-img');
             if (imgEl) {
@@ -2893,6 +3198,205 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
             cancelManualCropQuiet();
             const recId = uiState.currentModalId;
             if (recId) openPreviewModal(recId, uiState.modalPreviewCategory || '');
+        }
+
+        async function startPerspectiveCrop() {
+            const imgEl = document.getElementById('modal-img');
+            if (!imgEl || !imgEl.src || !uiState.currentModalId) return;
+
+            const bootPersp = async () => {
+                cancelManualCropQuiet();
+                imgEl.classList.remove('zoomed-out');
+                imgEl.dataset.zoomed = '0';
+                imgEl.onclick = null;
+
+                const natW = imgEl.naturalWidth || 800;
+                const natH = imgEl.naturalHeight || 600;
+                let pts = [
+                    { x: natW * 0.06, y: natH * 0.06 },
+                    { x: natW * 0.94, y: natH * 0.06 },
+                    { x: natW * 0.94, y: natH * 0.94 },
+                    { x: natW * 0.06, y: natH * 0.94 }
+                ];
+
+                const btnPersp = document.getElementById('btn-start-persp');
+                if (btnPersp) btnPersp.disabled = true;
+                showToast('🔍 Mendeteksi 4 titik sudut objek dokumen...');
+                try {
+                    const res = await fetch('api.php?action=detect_doc_corners', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'same-origin',
+                        body: JSON.stringify({
+                            id: uiState.currentModalId,
+                            category: uiState.modalPreviewCategory || 'biovisa',
+                            lembaga: getCurrentModalLembagaSlug()
+                        })
+                    });
+                    const data = await res.json();
+                    if (data && data.ok && Array.isArray(data.points) && data.points.length === 4) {
+                        pts = data.points.map(p => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 }));
+                        if (data.detected) {
+                            showToast(`✅ 4 sudut objek terdeteksi otomatis (kemiringan ${data.skew_deg || 0}°). Sesuaikan bila perlu lalu klik Terapkan.`);
+                        } else {
+                            showToast('📐 Geser ke-4 titik sudut ke ujung dokumen, lalu klik Terapkan Perspektif & Jernih.');
+                        }
+                    }
+                } catch (e) {
+                    showToast('📐 Geser ke-4 titik sudut ke ujung dokumen, lalu klik Terapkan Perspektif & Jernih.');
+                } finally {
+                    if (btnPersp) btnPersp.disabled = false;
+                }
+
+                uiState.perspPoints = pts;
+                uiState.perspActive = true;
+                setModalCropUi(true, 'perspective');
+                renderPerspectiveOverlay();
+            };
+
+            if (!imgEl.complete || imgEl.naturalWidth < 2) {
+                imgEl.onload = () => bootPersp();
+                return;
+            }
+            bootPersp();
+        }
+
+        function getPerspImageBoxMetrics() {
+            const host = document.getElementById('modal-img-crop-host');
+            const imgEl = document.getElementById('modal-img');
+            if (!host || !imgEl) return null;
+            const hostRect = host.getBoundingClientRect();
+            const imgRect = imgEl.getBoundingClientRect();
+            const natW = imgEl.naturalWidth || imgRect.width || 1;
+            const natH = imgEl.naturalHeight || imgRect.height || 1;
+            return {
+                offsetX: imgRect.left - hostRect.left,
+                offsetY: imgRect.top - hostRect.top,
+                dispW: imgRect.width || 1,
+                dispH: imgRect.height || 1,
+                natW,
+                natH,
+                hostW: hostRect.width || 1,
+                hostH: hostRect.height || 1
+            };
+        }
+
+        function renderPerspectiveOverlay() {
+            const ov = document.getElementById('persp-overlay');
+            if (!ov || !uiState.perspActive || !Array.isArray(uiState.perspPoints) || uiState.perspPoints.length !== 4) return;
+            const m = getPerspImageBoxMetrics();
+            if (!m) return;
+
+            const dispPts = uiState.perspPoints.map(p => ({
+                x: m.offsetX + (p.x / m.natW) * m.dispW,
+                y: m.offsetY + (p.y / m.natH) * m.dispH
+            }));
+            const polyStr = dispPts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+            const maskPath = `M0,0 H${m.hostW} V${m.hostH} H0 Z M${dispPts[0].x.toFixed(1)},${dispPts[0].y.toFixed(1)} L${dispPts[1].x.toFixed(1)},${dispPts[1].y.toFixed(1)} L${dispPts[2].x.toFixed(1)},${dispPts[2].y.toFixed(1)} L${dispPts[3].x.toFixed(1)},${dispPts[3].y.toFixed(1)} Z`;
+
+            ov.hidden = false;
+            ov.innerHTML = `
+                <svg viewBox="0 0 ${m.hostW} ${m.hostH}">
+                    <path d="${maskPath}" fill="rgba(15, 23, 42, 0.42)" fill-rule="evenodd"></path>
+                    <polygon points="${polyStr}" fill="rgba(212, 175, 55, 0.08)" stroke="#D4AF37" stroke-width="2.5"></polygon>
+                    <polygon points="${polyStr}" fill="none" stroke="#71510B" stroke-width="1" stroke-dasharray="5,4"></polygon>
+                </svg>
+                ${dispPts.map((p, idx) => `
+                    <div class="persp-handle" data-idx="${idx}" style="left:${p.x.toFixed(1)}px; top:${p.y.toFixed(1)}px;" title="Tarik Sudut #${idx + 1}">${idx + 1}</div>
+                `).join('')}
+            `;
+
+            ov.querySelectorAll('.persp-handle').forEach(handle => {
+                const idx = parseInt(handle.dataset.idx, 10);
+                const onStart = (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    handle.classList.add('dragging');
+                    const host = document.getElementById('modal-img-crop-host');
+
+                    const onMove = (mv) => {
+                        const ptEv = mv.touches ? mv.touches[0] : mv;
+                        const metrics = getPerspImageBoxMetrics();
+                        if (!metrics || !host) return;
+                        const hostRect = host.getBoundingClientRect();
+                        const rx = ptEv.clientX - hostRect.left - metrics.offsetX;
+                        const ry = ptEv.clientY - hostRect.top - metrics.offsetY;
+                        const clampedX = Math.max(0, Math.min(metrics.dispW, rx));
+                        const clampedY = Math.max(0, Math.min(metrics.dispH, ry));
+                        uiState.perspPoints[idx] = {
+                            x: (clampedX / metrics.dispW) * metrics.natW,
+                            y: (clampedY / metrics.dispH) * metrics.natH
+                        };
+                        updatePerspVisualFast();
+                    };
+
+                    const onEnd = () => {
+                        handle.classList.remove('dragging');
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onEnd);
+                        window.removeEventListener('touchmove', onMove);
+                        window.removeEventListener('touchend', onEnd);
+                    };
+
+                    window.addEventListener('mousemove', onMove);
+                    window.addEventListener('mouseup', onEnd);
+                    window.addEventListener('touchmove', onMove, { passive: false });
+                    window.addEventListener('touchend', onEnd);
+                };
+                handle.addEventListener('mousedown', onStart);
+                handle.addEventListener('touchstart', onStart, { passive: false });
+            });
+        }
+
+        function updatePerspVisualFast() {
+            const ov = document.getElementById('persp-overlay');
+            if (!ov || !uiState.perspActive || !Array.isArray(uiState.perspPoints)) return;
+            const m = getPerspImageBoxMetrics();
+            if (!m) return;
+            const dispPts = uiState.perspPoints.map(p => ({
+                x: m.offsetX + (p.x / m.natW) * m.dispW,
+                y: m.offsetY + (p.y / m.natH) * m.dispH
+            }));
+            const polyStr = dispPts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+            const maskPath = `M0,0 H${m.hostW} V${m.hostH} H0 Z M${dispPts[0].x.toFixed(1)},${dispPts[0].y.toFixed(1)} L${dispPts[1].x.toFixed(1)},${dispPts[1].y.toFixed(1)} L${dispPts[2].x.toFixed(1)},${dispPts[2].y.toFixed(1)} L${dispPts[3].x.toFixed(1)},${dispPts[3].y.toFixed(1)} Z`;
+
+            const pathEl = ov.querySelector('svg path');
+            if (pathEl) pathEl.setAttribute('d', maskPath);
+            ov.querySelectorAll('svg polygon').forEach(pg => pg.setAttribute('points', polyStr));
+            ov.querySelectorAll('.persp-handle').forEach((h, i) => {
+                h.style.left = `${dispPts[i].x.toFixed(1)}px`;
+                h.style.top = `${dispPts[i].y.toFixed(1)}px`;
+            });
+        }
+
+        window.addEventListener('resize', () => {
+            if (uiState.perspActive) renderPerspectiveOverlay();
+        });
+
+        async function applyPerspectiveCrop() {
+            if (!uiState.perspActive || !Array.isArray(uiState.perspPoints) || uiState.perspPoints.length !== 4 || !uiState.currentModalId) return;
+            const btnApply = document.getElementById('btn-apply-persp');
+            if (btnApply) btnApply.disabled = true;
+            showToast('✨ Meluruskan perspektif, menjernihkan & mengompres JPG...');
+            try {
+                const data = await postCropJamaahDoc({
+                    id: uiState.currentModalId,
+                    category: uiState.modalPreviewCategory || 'biovisa',
+                    perspective_points: uiState.perspPoints.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }))
+                });
+                await loadAppStatus();
+                if (data && data.ok) {
+                    showToast(data.message || '✅ Perspektif diluruskan & gambar dijernihkan!');
+                    cancelManualCropQuiet();
+                    refreshModalAfterCrop();
+                } else {
+                    showToast((data && data.error) || 'Gagal menerapkan perspektif.', true);
+                }
+            } catch (e) {
+                showToast('Gagal menerapkan perspektif.', true);
+            } finally {
+                if (btnApply) btnApply.disabled = false;
+            }
         }
 
         function startManualCrop() {
@@ -2949,6 +3453,7 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
         }
 
         function refreshModalAfterCrop() {
+            uiState.lastDocBustTs = Date.now();
             const recId = uiState.currentModalId;
             const cat = uiState.modalPreviewCategory || 'biovisa';
             if (!recId) return;
@@ -2965,6 +3470,42 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                 ? window.__resolveBiovisaImgUrl(info.filename, false, cat)
                 : `api.php?action=download_file&cat=${encodeURIComponent(cat)}&inline=1&file=${encodeURIComponent(info.filename)}${slugQ}&t=${Date.now()}`;
             previewDocInModal(previewUrl, def ? def.label : cat, recId, cat);
+        }
+
+        async function rotateModalImage(deg) {
+            if (!uiState.currentModalId) return;
+            // Jika sedang dalam mode Crop Manual (Cropper.js aktif), putar langsung di kanvas Cropper
+            if (uiState.modalCropActive && uiState.modalCropper) {
+                uiState.modalCropper.rotate(deg);
+                return;
+            }
+
+            const btnLeft = document.getElementById('btn-rotate-left');
+            const btnRight = document.getElementById('btn-rotate-right');
+            const btn180 = document.getElementById('btn-rotate-180');
+            [btnLeft, btnRight, btn180].forEach(b => { if (b) b.disabled = true; });
+            const dirLabel = deg === -90 ? '90° ke Kiri' : (deg === 90 ? '90° ke Kanan' : '180°');
+            showToast(`🔄 Memutar gambar ${dirLabel} & menyesuaikan ukuran JPG...`);
+
+            try {
+                const data = await postCropJamaahDoc({
+                    id: uiState.currentModalId,
+                    category: uiState.modalPreviewCategory || 'biovisa',
+                    rotate_only: true,
+                    rotate_deg: deg
+                });
+                await loadAppStatus();
+                if (data && data.ok) {
+                    showToast(data.message || `✅ Gambar berhasil diputar ${dirLabel} (${data.size_kb || ''} KB)!`);
+                    refreshModalAfterCrop();
+                } else {
+                    showToast((data && data.error) || 'Gagal memutar gambar.', true);
+                }
+            } catch (e) {
+                showToast('Gagal memutar gambar.', true);
+            } finally {
+                [btnLeft, btnRight, btn180].forEach(b => { if (b) b.disabled = false; });
+            }
         }
 
         async function applyManualCrop() {
@@ -2984,7 +3525,8 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                     x: Math.round(cropData.x),
                     y: Math.round(cropData.y),
                     width: Math.round(cropData.width),
-                    height: Math.round(cropData.height)
+                    height: Math.round(cropData.height),
+                    rotate_deg: Math.round(cropData.rotate || 0)
                 });
                 await loadAppStatus();
                 if (data.ok) {
@@ -3003,10 +3545,9 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
 
         async function applyAutoCropDoc() {
             if (!uiState.currentModalId) return;
-            if (!confirm('Terapkan auto-crop (deteksi tepi dokumen) pada file ini?')) return;
             const btnAuto = document.getElementById('btn-auto-crop');
             if (btnAuto) btnAuto.disabled = true;
-            showToast(' Auto-crop & kompres JPG...');
+            showToast('✨ Auto Perspektif, penjernihan & kompres JPG presisi...');
             try {
                 const data = await postCropJamaahDoc({
                     id: uiState.currentModalId,
@@ -3015,14 +3556,14 @@ $gasGmailCode  = @file_get_contents(__DIR__ . '/gas/2_Gmail_phujtmkopasuruan.gs'
                 });
                 await loadAppStatus();
                 if (data.ok) {
-                    showToast(data.message || 'Auto-crop berhasil.');
+                    showToast(data.message || '✅ Auto Perspektif & Penjernihan berhasil!');
                     cancelManualCropQuiet();
                     refreshModalAfterCrop();
                 } else {
-                    showToast(data.error || 'Gagal auto-crop.', true);
+                    showToast(data.error || 'Gagal menjalankan Auto Perspektif.', true);
                 }
             } catch (e) {
-                showToast('Gagal auto-crop.', true);
+                showToast('Gagal menjalankan Auto Perspektif.', true);
             } finally {
                 if (btnAuto) btnAuto.disabled = false;
             }

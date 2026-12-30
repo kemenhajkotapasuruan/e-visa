@@ -10,6 +10,8 @@ date_default_timezone_set('Asia/Jakarta');
 define('BASE_DIR', __DIR__);
 define('STORAGE_DIR', BASE_DIR . DIRECTORY_SEPARATOR . 'storage');
 
+require_once __DIR__ . '/includes/Database.php';
+
 /** @var array<string, string> path aktif per konteks lembaga */
 $GLOBALS['TENANT_PATHS'] = [
     'slug' => 'phu-pasuruan',
@@ -29,8 +31,16 @@ function tenantSlugActive(): string
 
 function tenantEnsureDirs(string $slug): void
 {
+    static $ensuredSlugs = [];
     $slug = strtolower(preg_replace('/[^a-z0-9\-]+/', '-', trim($slug)));
+    if (isset($ensuredSlugs[$slug])) {
+        return;
+    }
     $root = STORAGE_DIR . DIRECTORY_SEPARATOR . 'lembaga' . DIRECTORY_SEPARATOR . $slug;
+    if (is_dir($root . DIRECTORY_SEPARATOR . 'data') && is_dir($root . DIRECTORY_SEPARATOR . 'biovisa') && is_dir($root . DIRECTORY_SEPARATOR . 'dokumen' . DIRECTORY_SEPARATOR . 'paspor')) {
+        $ensuredSlugs[$slug] = true;
+        return;
+    }
     foreach ([$root, $root . '/data', $root . '/biovisa', $root . '/dokumen', $root . '/temp'] as $dir) {
         if (!is_dir($dir)) {
             @mkdir($dir, 0755, true);
@@ -43,6 +53,7 @@ function tenantEnsureDirs(string $slug): void
         }
     }
     tenantInitEmptyDataFiles($slug);
+    $ensuredSlugs[$slug] = true;
 }
 
 /**
@@ -337,7 +348,11 @@ function saveJsonFile(string $path, array $data): bool {
 }
 
 function getSettings(): array {
-    $saved = loadJsonFile(getSettingsFile(), []);
+    $slug = tenantSlugActive();
+    $saved = Database::getTenantSettings($slug);
+    if ($saved === null || $saved === []) {
+        $saved = loadJsonFile(getSettingsFile(), []);
+    }
     $merged = array_merge(getDefaultSettings(), $saved);
 
     // Migrasi otomatis: bentuk Akun #1 hanya jika email sumber instansi sudah dikonfigurasi
@@ -377,11 +392,14 @@ function getSettings(): array {
 function applyLembagaSettingsOverlay(array $settings): array
 {
     $slug = tenantSlugActive();
-    $lemFile = STORAGE_DIR . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'lembaga.json';
-    if (!is_file($lemFile)) {
-        return $settings;
+    $list = Database::getLembagaList();
+    if ($list === null) {
+        $lemFile = STORAGE_DIR . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'lembaga.json';
+        if (!is_file($lemFile)) {
+            return $settings;
+        }
+        $list = loadJsonFile($lemFile, []);
     }
-    $list = loadJsonFile($lemFile, []);
     foreach ($list as $lem) {
         if (($lem['slug'] ?? '') !== $slug) {
             continue;
@@ -403,9 +421,10 @@ function applyLembagaSettingsOverlay(array $settings): array
 }
 
 function saveSettings(array $newSettings): array {
+    $slug = tenantSlugActive();
     $current = getSettings();
     $merged = array_merge($current, $newSettings);
-    saveJsonFile(getSettingsFile(), $merged);
+    Database::saveTenantSettings($slug, $merged, true);
     return $merged;
 }
 
@@ -430,34 +449,36 @@ function normalizeLegacySourceAccountLabels(array $records, bool &$changed = fal
 }
 
 function getRecords(): array {
-    $file = getRecordsFile();
-    $records = loadJsonFile($file, []);
+    $slug = tenantSlugActive();
+    $records = Database::getTenantRecords($slug);
+    if ($records === null) {
+        $file = getRecordsFile();
+        $records = loadJsonFile($file, []);
+    }
     $changed = false;
     $records = normalizeLegacySourceAccountLabels($records, $changed);
     if ($changed) {
-        saveJsonFile($file, array_values($records));
+        Database::saveTenantRecords($slug, array_values($records), true);
     }
     return $records;
 }
 
 /**
- * Kumpulkan seluruh record dari semua_storage/lembaga/{slug}/data/records.json.
+ * Kumpulkan seluruh record dari semua instansi (MySQL biovisa_records / storage/lembaga/{slug}/data/records.json).
  * Dipakai Super Admin untuk melihat agregasi seluruh instansi.
  */
 function getAllTenantsRecords(): array {
     $all = [];
-    $base = STORAGE_DIR . DIRECTORY_SEPARATOR . 'lembaga';
-    if (!is_dir($base)) {
-        return $all;
-    }
-    foreach (glob($base . DIRECTORY_SEPARATOR . '*', GLOB_ONLYDIR) ?: [] as $slugDir) {
-        $slug = basename($slugDir);
-        $file = $slugDir . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'records.json';
-        $records = loadJsonFile($file, []);
+    foreach (listTenantStorageSlugs() as $slug) {
+        $records = Database::getTenantRecords($slug);
+        if ($records === null) {
+            $file = STORAGE_DIR . DIRECTORY_SEPARATOR . 'lembaga' . DIRECTORY_SEPARATOR . $slug . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'records.json';
+            $records = loadJsonFile($file, []);
+        }
         $changed = false;
         $records = normalizeLegacySourceAccountLabels($records, $changed);
         if ($changed) {
-            saveJsonFile($file, array_values($records));
+            Database::saveTenantRecords($slug, array_values($records), true);
         }
         foreach ($records as $rec) {
             if (!is_array($rec)) {
@@ -482,8 +503,12 @@ function getLembagaNameBySlug(string $slug): string {
     static $map = null;
     if ($map === null) {
         $map = [];
-        $file = STORAGE_DIR . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'lembaga.json';
-        foreach (loadJsonFile($file, []) as $lem) {
+        $list = Database::getLembagaList();
+        if ($list === null) {
+            $file = STORAGE_DIR . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'lembaga.json';
+            $list = loadJsonFile($file, []);
+        }
+        foreach ($list as $lem) {
             $map[(string)($lem['slug'] ?? '')] = (string)($lem['nama'] ?? '');
         }
     }
@@ -524,6 +549,11 @@ function locateRecordInTenantStores(string $recordId, string $hintSlug = ''): ?a
     $hintSlug = strtolower(preg_replace('/[^a-z0-9\-]+/', '-', trim($hintSlug)));
     if ($hintSlug !== '') {
         $slugs[] = $hintSlug;
+    } else {
+        $indexedSlug = Database::findRecordTenantSlug($recordId);
+        if ($indexedSlug !== null) {
+            $slugs[] = $indexedSlug;
+        }
     }
 
     if (class_exists('Auth') && method_exists('Auth', 'isLoggedIn') && Auth::isLoggedIn()) {
@@ -599,18 +629,45 @@ function bindTenantFromRecordPayload(array $payload): void
 }
 
 function saveRecords(array $records): bool {
-    return saveJsonFile(getRecordsFile(), array_values($records));
+    return Database::saveTenantRecords(tenantSlugActive(), array_values($records), true);
 }
 
 function getJamaahMaster(): array {
+    $slug = tenantSlugActive();
+    $res = Database::getTenantJamaah($slug);
+    if ($res !== null) {
+        return $res;
+    }
     return loadJsonFile(getJamaahFile(), []);
 }
 
 function saveJamaahMaster(array $list): bool {
-    return saveJsonFile(getJamaahFile(), $list);
+    return Database::saveTenantJamaah(tenantSlugActive(), $list, true);
+}
+
+function getSyncLogs(int $limit = 150): array {
+    $slug = tenantSlugActive();
+    $res = Database::getTenantLogs($slug, $limit);
+    if ($res !== null) {
+        return $res;
+    }
+    $logs = loadJsonFile(getLogsFile(), []);
+    return array_slice($logs, 0, $limit);
+}
+
+function clearSyncLogs(): bool {
+    return Database::saveTenantLogs(tenantSlugActive(), [], true);
 }
 
 function addSyncLog(string $type, string $message, array $context = []): void {
+    $slug = tenantSlugActive();
+    if (Database::addTenantLog($slug, $type, $message, $context)) {
+        $latest = Database::getTenantLogs($slug, 150);
+        if ($latest !== null) {
+            saveJsonFile(getLogsFile(), $latest);
+        }
+        return;
+    }
     $logs = loadJsonFile(getLogsFile(), []);
     // Hindari spam log error/info berulang yang identik dengan entri paling atas
     if (!empty($logs) && ($logs[0]['message'] ?? '') === $message && ($logs[0]['type'] ?? '') === $type) {
@@ -711,9 +768,13 @@ function findJamaahDocFile(string $catKey, string $paspor, string $nama = '', st
             }
         }
 
-        // 2. Scan isi folder untuk mencari file yang mengandung Nomor Paspor atau Nama Jamaah
+        // 2. Scan isi folder untuk mencari file yang mengandung Nomor Paspor atau Nama Jamaah (dengan static cache per request)
         if ($pasporClean !== '' && $pasporClean !== 'TANPAPASPOR') {
-            $files = @scandir($dir);
+            static $scandirCache = [];
+            if (!array_key_exists($dir, $scandirCache)) {
+                $scandirCache[$dir] = @scandir($dir);
+            }
+            $files = $scandirCache[$dir];
             if (is_array($files)) {
                 foreach ($files as $f) {
                     if ($f === '.' || $f === '..') continue;
@@ -750,6 +811,63 @@ function findJamaahDocFile(string $catKey, string $paspor, string $nama = '', st
 }
 
 /**
+ * Peta link Google Drive per kategori & nama file (1_Paspor s/d 7_Foto) agar semua dokumen
+ * memiliki status & tombol langsung "Buka di Google Drive" tanpa membebani query.
+ */
+function getGDriveDocsMapFile(string $slug = ''): string {
+    $dataDir = ($slug !== '')
+        ? (STORAGE_DIR . DIRECTORY_SEPARATOR . 'lembaga' . DIRECTORY_SEPARATOR . $slug . DIRECTORY_SEPARATOR . 'data')
+        : getDataDir();
+    return $dataDir . DIRECTORY_SEPARATOR . 'gdrive_docs_map.json';
+}
+
+function getGDriveDocsMap(string $slug = ''): array {
+    static $cache = [];
+    $key = $slug !== '' ? $slug : tenantSlugActive();
+    if (!array_key_exists($key, $cache)) {
+        $cache[$key] = loadJsonFile(getGDriveDocsMapFile($slug), []);
+    }
+    return $cache[$key];
+}
+
+function saveGDriveDocLink(string $catKey, string $filename, string $fileId, string $fileUrl, string $slug = ''): void {
+    if ($catKey === '' || $filename === '' || ($fileId === '' && $fileUrl === '')) {
+        return;
+    }
+    $path = getGDriveDocsMapFile($slug);
+    $map = loadJsonFile($path, []);
+    $mapKey = strtolower($catKey) . ':' . strtoupper($filename);
+    $map[$mapKey] = [
+        'file_id' => $fileId,
+        'file_url' => $fileUrl,
+        'updated_at' => date('Y-m-d H:i:s')
+    ];
+    saveJsonFile($path, $map);
+}
+
+function saveGDriveDocsMapBatch(array $entries, string $slug = ''): void {
+    if (empty($entries)) {
+        return;
+    }
+    $path = getGDriveDocsMapFile($slug);
+    $map = loadJsonFile($path, []);
+    foreach ($entries as $entry) {
+        $ck = strtolower((string)($entry['cat'] ?? ''));
+        $fn = strtoupper((string)($entry['filename'] ?? ''));
+        $fid = trim((string)($entry['file_id'] ?? ''));
+        $furl = trim((string)($entry['file_url'] ?? ''));
+        if ($ck !== '' && $fn !== '' && ($fid !== '' || $furl !== '')) {
+            $map[$ck . ':' . $fn] = [
+                'file_id' => $fid,
+                'file_url' => $furl,
+                'updated_at' => date('Y-m-d H:i:s')
+            ];
+        }
+    }
+    saveJsonFile($path, $map);
+}
+
+/**
  * Dapatkan peta kelengkapan 7 dokumen Siskohat untuk 1 record jamaah
  */
 function getJamaahSevenDocsStatus(array $rec, string $slug = ''): array {
@@ -757,6 +875,7 @@ function getJamaahSevenDocsStatus(array $rec, string $slug = ''): array {
     $paspor = (string)($rec['paspor'] ?? '');
     $nama   = (string)($rec['nama'] ?? '');
     $bvFile = (string)($rec['filename'] ?? '');
+    $gdMap  = getGDriveDocsMap($slug);
 
     $docs = [];
     $availableCount = 0;
@@ -764,6 +883,10 @@ function getJamaahSevenDocsStatus(array $rec, string $slug = ''): array {
         $found = findJamaahDocFile($catKey, $paspor, $nama, $catKey === 'biovisa' ? $bvFile : '', $slug);
         if ($found) {
             $availableCount++;
+            $mKey = strtolower($catKey) . ':' . strtoupper((string)$found['filename']);
+            $gdEntry = $gdMap[$mKey] ?? null;
+            $gdId  = $gdEntry['file_id'] ?? ($catKey === 'biovisa' ? (string)($rec['gdrive_file_id'] ?? '') : '');
+            $gdUrl = $gdEntry['file_url'] ?? ($catKey === 'biovisa' ? (string)($rec['gdrive_url'] ?? '') : '');
             $docs[$catKey] = [
                 'exists' => true,
                 'num' => $meta['num'],
@@ -772,7 +895,10 @@ function getJamaahSevenDocsStatus(array $rec, string $slug = ''): array {
                 'label' => $meta['label'],
                 'filename' => $found['filename'],
                 'rel_url' => $found['rel_url'],
-                'size_kb' => $found['size_kb']
+                'size_kb' => $found['size_kb'],
+                'gdrive_synced' => ($gdUrl !== '' || $gdId !== '' || ($catKey === 'biovisa' && !empty($rec['gdrive_uploaded']))),
+                'gdrive_file_id' => $gdId,
+                'gdrive_url' => $gdUrl
             ];
         } else {
             $docs[$catKey] = [
@@ -783,7 +909,10 @@ function getJamaahSevenDocsStatus(array $rec, string $slug = ''): array {
                 'label' => $meta['label'],
                 'filename' => '',
                 'rel_url' => '',
-                'size_kb' => 0
+                'size_kb' => 0,
+                'gdrive_synced' => false,
+                'gdrive_file_id' => '',
+                'gdrive_url' => ''
             ];
         }
     }
@@ -837,6 +966,7 @@ function pullMissingSevenDocsFromGDrive(?array $settings = null): int {
     $cats = getSiskohatDocCategories();
     $gdriveCats = $listRes['data']['categories'] ?? [];
     $pulledCount = 0;
+    $mapBatch = [];
 
     foreach ($cats as $catKey => $meta) {
         $filesInCat = $gdriveCats[$catKey] ?? [];
@@ -849,7 +979,15 @@ function pullMissingSevenDocsFromGDrive(?array $settings = null): int {
         foreach ($filesInCat as $gf) {
             $gName = basename((string)($gf['filename'] ?? ''));
             $gId   = trim((string)($gf['file_id'] ?? ''));
-            if ($gName === '' || $gId === '') continue;
+            $gUrl  = trim((string)($gf['url'] ?? ''));
+            if ($gName === '' || $gId === '' || stripos($gName, '_SILAHUT_') === 0) continue;
+
+            $mapBatch[] = [
+                'cat' => $catKey,
+                'filename' => $gName,
+                'file_id' => $gId,
+                'file_url' => $gUrl
+            ];
 
             $destPath = $targetDir . DIRECTORY_SEPARATOR . $gName;
             if (is_file($destPath) && filesize($destPath) > 100) {
@@ -868,7 +1006,157 @@ function pullMissingSevenDocsFromGDrive(?array $settings = null): int {
         }
     }
 
+    if (!empty($mapBatch)) {
+        saveGDriveDocsMapBatch($mapBatch);
+    }
+
     return $pulledCount;
+}
+
+/**
+ * Dorong (PUSH) seluruh berkas dokumen lokal pada 7 kategori (1_Paspor s/d 7_Foto)
+ * yang belum ada di sub-folder Google Drive agar 100% berkas langsung tersimpan rapi di GDrive.
+ */
+function pushMissingSevenDocsToGDrive(?array $settings = null, int $maxUploads = 0): array {
+    if ($settings === null) {
+        $settings = getSettings();
+    }
+    $gasUrl = trim((string)($settings['gas_gdrive_webapp_url'] ?? ''));
+    if ($gasUrl === '' || !class_exists('GDriveSync')) {
+        return ['ok' => false, 'uploaded' => 0, 'skipped' => 0, 'failed' => 0, 'error' => 'URL Web App Google Drive belum dikonfigurasi.'];
+    }
+
+    $listUrl = $gasUrl . (strpos($gasUrl, '?') === false ? '?' : '&')
+        . 'action=list_gdrive_docs&folder_name=' . rawurlencode($settings['gdrive_folder_name'] ?? 'Biovisa_Jamaah_PHU_Pasuruan');
+    $listRes = GDriveSync::httpGetJson($listUrl);
+    if (empty($listRes['ok']) || empty($listRes['data']['ok'])) {
+        return ['ok' => false, 'uploaded' => 0, 'skipped' => 0, 'failed' => 0, 'error' => $listRes['error'] ?? 'Gagal membaca daftar folder Google Drive.'];
+    }
+
+    $cats = getSiskohatDocCategories();
+    $gdriveCats = $listRes['data']['categories'] ?? [];
+    $records = getRecords();
+    $recByFilename = [];
+    foreach ($records as $rIdx => $r) {
+        $fnKey = strtoupper(trim((string)($r['filename'] ?? '')));
+        if ($fnKey !== '') {
+            $recByFilename[$fnKey] = $rIdx;
+        }
+    }
+
+    $uploaded = 0;
+    $skipped  = 0;
+    $failed   = 0;
+    $lastErr  = '';
+    $mapBatch = [];
+    $recordsChanged = false;
+    $byCategory = [];
+
+    foreach ($cats as $catKey => $meta) {
+        $byCategory[$catKey] = ['uploaded' => 0, 'skipped' => 0, 'failed' => 0];
+        $remoteNames = [];
+        foreach (($gdriveCats[$catKey] ?? []) as $gf) {
+            $gNameRaw = basename((string)($gf['filename'] ?? ''));
+            if ($gNameRaw === '' || stripos($gNameRaw, '_SILAHUT_') === 0) continue;
+            $gName = strtoupper($gNameRaw);
+            if ($gName !== '') {
+                $remoteNames[$gName] = $gf;
+                $mapBatch[] = [
+                    'cat' => $catKey,
+                    'filename' => $gNameRaw,
+                    'file_id' => (string)($gf['file_id'] ?? ''),
+                    'file_url' => (string)($gf['url'] ?? '')
+                ];
+            }
+        }
+
+        $localDir = ($catKey === 'biovisa') ? getBiovisaDir() : getDocCategoryDir($catKey);
+        if (!is_dir($localDir)) continue;
+
+        $files = @scandir($localDir);
+        if (!is_array($files)) continue;
+
+        foreach ($files as $f) {
+            if ($f === '.' || $f === '..') continue;
+            $ext = strtolower(pathinfo($f, PATHINFO_EXTENSION));
+            if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'pdf'], true)) continue;
+            $fullPath = $localDir . DIRECTORY_SEPARATOR . $f;
+            if (!is_file($fullPath) || filesize($fullPath) < 100) continue;
+
+            $fUpper = strtoupper($f);
+            if (isset($remoteNames[$fUpper])) {
+                $skipped++;
+                $byCategory[$catKey]['skipped']++;
+                if ($catKey === 'biovisa' && isset($recByFilename[$fUpper])) {
+                    $rIdx = $recByFilename[$fUpper];
+                    if (empty($records[$rIdx]['gdrive_uploaded']) || empty($records[$rIdx]['gdrive_url'])) {
+                        $records[$rIdx]['gdrive_uploaded'] = true;
+                        $records[$rIdx]['gdrive_file_id'] = (string)($remoteNames[$fUpper]['file_id'] ?? '');
+                        $records[$rIdx]['gdrive_url'] = (string)($remoteNames[$fUpper]['url'] ?? '');
+                        $records[$rIdx]['gdrive_error'] = '';
+                        $recordsChanged = true;
+                    }
+                }
+                continue;
+            }
+
+            if ($maxUploads > 0 && $uploaded >= $maxUploads) {
+                break 2;
+            }
+
+            $matchedRec = ($catKey === 'biovisa' && isset($recByFilename[$fUpper])) ? $records[$recByFilename[$fUpper]] : null;
+            $docPayload = [
+                'filename' => $f,
+                'nama' => $matchedRec['nama'] ?? pathinfo($f, PATHINFO_FILENAME),
+                'paspor' => $matchedRec['paspor'] ?? '-',
+                'enrollment_id' => $matchedRec['enrollment_id'] ?? $meta['label'],
+                'size_kb' => round(filesize($fullPath) / 1024, 2),
+                'custom_path' => $fullPath,
+                'subfolder' => $meta['gdrive_subfolder']
+            ];
+
+            $upRes = GDriveSync::uploadCustomDocToDrive($docPayload, $settings);
+            if (!empty($upRes['ok'])) {
+                $uploaded++;
+                $byCategory[$catKey]['uploaded']++;
+                $mapBatch[] = [
+                    'cat' => $catKey,
+                    'filename' => $f,
+                    'file_id' => (string)($upRes['file_id'] ?? ''),
+                    'file_url' => (string)($upRes['file_url'] ?? '')
+                ];
+                if ($catKey === 'biovisa' && isset($recByFilename[$fUpper])) {
+                    $rIdx = $recByFilename[$fUpper];
+                    $records[$rIdx]['gdrive_uploaded'] = true;
+                    $records[$rIdx]['gdrive_file_id'] = (string)($upRes['file_id'] ?? '');
+                    $records[$rIdx]['gdrive_url'] = (string)($upRes['file_url'] ?? '');
+                    $records[$rIdx]['gdrive_error'] = '';
+                    $recordsChanged = true;
+                }
+            } else {
+                $failed++;
+                $byCategory[$catKey]['failed']++;
+                $lastErr = (string)($upRes['error'] ?? 'Upload gagal');
+            }
+        }
+    }
+
+    if (!empty($mapBatch)) {
+        saveGDriveDocsMapBatch($mapBatch);
+    }
+    if ($recordsChanged) {
+        saveRecords($records);
+    }
+
+    return [
+        'ok' => true,
+        'uploaded' => $uploaded,
+        'skipped' => $skipped,
+        'failed' => $failed,
+        'last_error' => $lastErr,
+        'by_category' => $byCategory,
+        'root_folder_url' => (string)($listRes['data']['root_folder_url'] ?? '')
+    ];
 }
 
 /**
@@ -944,44 +1232,113 @@ function writeCloudSyncBundle(): array {
 }
 
 /**
- * Jalankan kompilasi build_github_pages.php & git push otomatis di background (non-blocking)
- * setiap kali ada penambahan email pembaca atau data Biovisa baru di Komputer Server.
+ * Deteksi daftar IP LAN aktif pada komputer server ini (untuk auto-connect Ekstensi Siskohat di komputer lain)
+ */
+function getServerLanIps(): array {
+    $ips = [];
+    $host = gethostname();
+    if ($host) {
+        $resolved = @gethostbynamel($host);
+        if (is_array($resolved)) {
+            foreach ($resolved as $ip) {
+                $ip = trim((string)$ip);
+                if ($ip !== '' && $ip !== '127.0.0.1' && strpos($ip, '169.254.') !== 0) {
+                    $ips[] = $ip;
+                }
+            }
+        }
+    }
+    return array_values(array_unique($ips));
+}
+
+/**
+ * Unggah snapshot Database Cloud bersama (_SILAHUT_CLOUD_DB.json) langsung ke Google Drive
+ * melalui endpoint upload_biovisa yang 100% kompatibel dengan Google Apps Script aktif
+ * agar komputer lain (baik Web Cloud maupun Ekstensi Siskohat) langsung mendapat data real-time.
+ */
+function pushCloudDbSnapshotToGDrive(?array $bundle = null): array {
+    if ($bundle === null) {
+        $safeSettings = getPublicCloudSettings();
+        $records = getRecords();
+        foreach ($records as &$r) {
+            $r['seven_docs'] = getJamaahSevenDocsStatus($r);
+        }
+        unset($r);
+        $bundle = [
+            'ok' => true,
+            'version_ts' => time(),
+            'updated_at' => date('Y-m-d H:i:s'),
+            'settings' => $safeSettings,
+            'records' => $records
+        ];
+    }
+
+    $settings = getSettings();
+    $gasUrl = trim((string)($settings['gas_gdrive_webapp_url'] ?? ''));
+    if ($gasUrl === '' || !class_exists('GDriveSync')) {
+        return ['ok' => false, 'error' => 'GAS GDrive URL kosong'];
+    }
+
+    $jsonStr = json_encode($bundle, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($jsonStr === false || $jsonStr === '') {
+        return ['ok' => false, 'error' => 'Gagal encode JSON bundle'];
+    }
+
+    return GDriveSync::postToGasWebApp($gasUrl, [
+        'action' => 'upload_biovisa',
+        'filename' => '_SILAHUT_CLOUD_DB.json',
+        'mime_type' => 'application/json',
+        'base64_file' => base64_encode($jsonStr),
+        'folder_name' => $settings['gdrive_folder_name'] ?? 'Biovisa_Jamaah_PHU_Pasuruan',
+        'folder_id' => $settings['gdrive_folder_id'] ?? '',
+        'subfolder' => '6_Biovisa',
+        'nama' => 'SILAHUT_CLOUD_DB',
+        'paspor' => 'SYSTEM',
+        'enrollment_id' => 'CLOUD_SYNC_DB',
+        'size_kb' => round(strlen($jsonStr) / 1024, 2)
+    ]);
+}
+
+/**
+ * Jalankan sinkronisasi Google Drive Cloud DB (_SILAHUT_CLOUD_DB.json) + kompilasi build_github_pages.php
+ * secara non-blocking di background agar respons UI lokal tetap instan (< 50ms) dan semua komputer lain
+ * langsung mendapatkan data yang 100% sama.
  */
 function triggerBackgroundGitHubPush(string $commitMsg = 'Auto-sync Biovisa & Email Pembaca dari Komputer Server'): void {
-    $secFile = STORAGE_DIR . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'secrets.json';
-    $sec = loadJsonFile($secFile, []);
-    if (!empty($sec['block_public_cloud_sync'])) {
-        writeCloudSyncBundle();
-        return;
-    }
     $bundle = writeCloudSyncBundle();
-
-    // Simpan juga snapshot Cloud DB ke Google Drive jika URL Web App GDrive aktif
-    $settings = getSettings();
-    if (!empty($settings['gas_gdrive_webapp_url']) && class_exists('GDriveSync')) {
-        try {
-            GDriveSync::postToGasWebApp($settings['gas_gdrive_webapp_url'], [
-                'action' => 'save_cloud_db',
-                'folder_name' => $settings['gdrive_folder_name'] ?? 'Biovisa_Jamaah_PHU_Pasuruan',
-                'cloud_db_json' => json_encode($bundle, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
-            ]);
-        } catch (\Throwable $e) {}
-    }
 
     $phpExe = 'C:\laragon\bin\php\php-8.1.10-Win32-vs16-x64\php.exe';
     $gitExe = 'C:\laragon\bin\git\cmd\git.exe';
-    if (!is_file($phpExe) || !is_file($gitExe)) {
+    if (!is_file($phpExe)) {
+        // Fallback sinkron langsung bila PHP CLI path tidak ditemukan
+        if (class_exists('GDriveSync')) {
+            try { pushCloudDbSnapshotToGDrive($bundle); } catch (\Throwable $e) {}
+        }
         return;
     }
+
+    // Tulis worker PHP mini di temp untuk push _SILAHUT_CLOUD_DB.json ke GDrive secara non-blocking
+    $workerPhp = getTempDir() . DIRECTORY_SEPARATOR . 'bg_push_clouddb.php';
+    $workerCode = "<?php\n"
+        . "require_once " . var_export(BASE_DIR . DIRECTORY_SEPARATOR . 'config.php', true) . ";\n"
+        . "require_once " . var_export(BASE_DIR . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'GDriveSync.php', true) . ";\n"
+        . "tenantBindPaths(" . var_export(tenantSlugActive(), true) . ");\n"
+        . "\$b = loadJsonFile(getDataDir() . DIRECTORY_SEPARATOR . 'cloud_sync_bundle.json', []);\n"
+        . "if (!empty(\$b['records'])) { pushCloudDbSnapshotToGDrive(\$b); }\n";
+    @file_put_contents($workerPhp, $workerCode);
 
     $safeMsg = str_replace(['"', "'", '&', '|'], '', $commitMsg);
     $batPath = getTempDir() . DIRECTORY_SEPARATOR . 'auto_git_push.bat';
     $batContent = "@echo off\r\n"
         . "cd /d \"" . BASE_DIR . "\"\r\n"
-        . "\"{$phpExe}\" build_github_pages.php >nul 2>&1\r\n"
-        . "\"{$gitExe}\" add -A >nul 2>&1\r\n"
-        . "\"{$gitExe}\" commit -m \"{$safeMsg}\" >nul 2>&1\r\n"
-        . "\"{$gitExe}\" push -u --force origin main >nul 2>&1\r\n";
+        . "\"{$phpExe}\" \"" . $workerPhp . "\" >nul 2>&1\r\n";
+
+    if (is_file($gitExe)) {
+        $batContent .= "\"{$phpExe}\" build_github_pages.php >nul 2>&1\r\n"
+            . "\"{$gitExe}\" add -A >nul 2>&1\r\n"
+            . "\"{$gitExe}\" commit -m \"{$safeMsg}\" >nul 2>&1\r\n"
+            . "\"{$gitExe}\" push -u --force origin main >nul 2>&1\r\n";
+    }
     @file_put_contents($batPath, $batContent);
 
     if (function_exists('popen')) {

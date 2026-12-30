@@ -14,66 +14,87 @@ class GDriveSync
      * Kirim JSON POST ke Google Apps Script Web App dengan penanganan Redirect 302 manual
      * (Google Apps Script selalu merespons POST dengan 302 Redirect ke script.googleusercontent.com via GET)
      */
-    public static function postToGasWebApp(string $webappUrl, array $data): array
+    public static function postToGasWebApp(string $webappUrl, array $data, int $maxAttempts = 2): array
     {
         $payload = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $lastResult = ['ok' => false, 'error' => 'Gagal menghubungi Google Drive Web App.'];
 
-        $ch = curl_init($webappUrl);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => $payload,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'Accept: application/json'
-            ],
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_TIMEOUT => 35,
-            CURLOPT_SSL_VERIFYPEER => false,
-            CURLOPT_USERAGENT => 'PHU-Pasuruan-AutoBiovisa/1.1'
-        ]);
-
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $redirectUrl = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-        $err = curl_error($ch);
-        curl_close($ch);
-
-        if ($response === false || $err !== '') {
-            return [
-                'ok' => false,
-                'error' => 'Koneksi ke Google Drive Web App gagal: ' . $err
-            ];
-        }
-
-        // Ikuti 302/303/307 Redirect dari Google Apps Script menggunakan GET murni
-        if (in_array($httpCode, [301, 302, 303, 307, 308], true) && !empty($redirectUrl)) {
-            $chGet = curl_init($redirectUrl);
-            curl_setopt_array($chGet, [
-                CURLOPT_HTTPGET => true,
+        for ($attempt = 1; $attempt <= max(1, $maxAttempts); $attempt++) {
+            $ch = curl_init($webappUrl);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $payload,
+                CURLOPT_HTTPHEADER => [
+                    'Content-Type: application/json',
+                    'Accept: application/json'
+                ],
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_MAXREDIRS => 5,
-                CURLOPT_TIMEOUT => 35,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_TIMEOUT => 45,
+                CURLOPT_CONNECTTIMEOUT => 15,
                 CURLOPT_SSL_VERIFYPEER => false,
-                CURLOPT_USERAGENT => 'PHU-Pasuruan-AutoBiovisa/1.1'
+                CURLOPT_USERAGENT => 'PHU-Pasuruan-AutoBiovisa/1.2'
             ]);
-            $response = curl_exec($chGet);
-            $httpCode = curl_getinfo($chGet, CURLINFO_HTTP_CODE);
-            $err = curl_error($chGet);
-            curl_close($chGet);
+
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $redirectUrl = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+            $err = curl_error($ch);
+            curl_close($ch);
 
             if ($response === false || $err !== '') {
-                return [
+                $lastResult = [
                     'ok' => false,
-                    'error' => 'Gagal membaca hasil redirect Google Drive Web App: ' . $err
+                    'error' => 'Koneksi ke Google Drive Web App gagal: ' . $err
                 ];
+                if ($attempt < $maxAttempts) {
+                    usleep(450000);
+                    continue;
+                }
+                return $lastResult;
             }
-        }
 
-        $decoded = json_decode((string)$response, true);
-        if (is_array($decoded)) {
-            return $decoded;
+            // Ikuti 302/303/307 Redirect dari Google Apps Script menggunakan GET murni
+            if (in_array($httpCode, [301, 302, 303, 307, 308], true) && !empty($redirectUrl)) {
+                $chGet = curl_init($redirectUrl);
+                curl_setopt_array($chGet, [
+                    CURLOPT_HTTPGET => true,
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_FOLLOWLOCATION => true,
+                    CURLOPT_MAXREDIRS => 5,
+                    CURLOPT_TIMEOUT => 45,
+                    CURLOPT_CONNECTTIMEOUT => 15,
+                    CURLOPT_SSL_VERIFYPEER => false,
+                    CURLOPT_USERAGENT => 'PHU-Pasuruan-AutoBiovisa/1.2'
+                ]);
+                $response = curl_exec($chGet);
+                $httpCode = curl_getinfo($chGet, CURLINFO_HTTP_CODE);
+                $err = curl_error($chGet);
+                curl_close($chGet);
+
+                if ($response === false || $err !== '') {
+                    $lastResult = [
+                        'ok' => false,
+                        'error' => 'Gagal membaca hasil redirect Google Drive Web App: ' . $err
+                    ];
+                    if ($attempt < $maxAttempts) {
+                        usleep(450000);
+                        continue;
+                    }
+                    return $lastResult;
+                }
+            }
+
+            $decoded = json_decode((string)$response, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+
+            if ($attempt < $maxAttempts && ($httpCode >= 500 || $httpCode === 429 || $httpCode === 0)) {
+                usleep(600000);
+                continue;
+            }
+            break;
         }
 
         // Jika bukan JSON (biasanya HTML error dari Google Apps Script)
@@ -174,6 +195,7 @@ class GDriveSync
             'base64_file' => $base64Data,
             'folder_name' => $settings['gdrive_folder_name'] ?? 'Biovisa_Jamaah_PHU_Pasuruan',
             'folder_id' => $settings['gdrive_folder_id'] ?? '',
+            'subfolder' => $record['subfolder'] ?? '6_Biovisa',
             'nama' => $record['nama'] ?? '',
             'paspor' => $record['paspor'] ?? '',
             'enrollment_id' => $record['enrollment_id'] ?? '',
@@ -215,7 +237,7 @@ class GDriveSync
             return ['ok' => false, 'error' => 'File tidak ditemukan.'];
         }
         $fileBytes = file_get_contents($filePath);
-        return self::postToGasWebApp($webappUrl, [
+        $decoded = self::postToGasWebApp($webappUrl, [
             'action' => 'upload_biovisa',
             'filename' => $docRecord['filename'] ?? basename($filePath),
             'mime_type' => 'image/jpeg',
@@ -228,6 +250,21 @@ class GDriveSync
             'enrollment_id' => $docRecord['enrollment_id'] ?? '',
             'size_kb' => $docRecord['size_kb'] ?? round(strlen($fileBytes) / 1024, 2)
         ]);
+        if (empty($decoded['ok'])) {
+            return [
+                'ok' => false,
+                'error' => $decoded['error'] ?? 'Gagal mengunggah dokumen ke Google Drive.'
+            ];
+        }
+        return [
+            'ok' => true,
+            'file_id' => $decoded['file_id'] ?? '',
+            'file_url' => $decoded['file_url'] ?? '',
+            'folder_id' => $decoded['folder_id'] ?? '',
+            'folder_url' => $decoded['folder_url'] ?? '',
+            'filename' => $decoded['filename'] ?? ($docRecord['filename'] ?? basename($filePath)),
+            'subfolder' => $docRecord['subfolder'] ?? ''
+        ];
     }
 
     /**

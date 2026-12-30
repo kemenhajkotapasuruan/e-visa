@@ -86,6 +86,12 @@ if (in_array($action, $webhookActions, true)) {
     }
 }
 
+// Lepaskan kunci file sesi PHP (session lock) segera setelah autentikasi selesai
+// agar puluhan request gambar preview (download_file) & status dapat diproses paralel tanpa antre!
+if (session_status() === PHP_SESSION_ACTIVE && $action !== 'switch_lembaga') {
+    session_write_close();
+}
+
 if ($action === 'ping_server') {
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
@@ -109,14 +115,30 @@ if ($action === 'download_siskohat_ext') {
         exit;
     }
 
-    // Deteksi URL server saat ini agar komputer lain yang mengunduh ZIP langsung terarah ke IP server ini
+    // Deteksi URL server saat ini & daftar IP LAN server agar komputer lain yang mengunduh ZIP
+    // langsung terhubung real-time ke Server LAN dan juga ke Google Drive Cloud DB
     $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
     $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
     $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/e-visa/api.php')), '/');
     $detectedApiUrl = "{$scheme}://{$host}{$scriptDir}/api.php";
 
+    $lanApiUrls = [$detectedApiUrl];
+    foreach (getServerLanIps() as $lanIp) {
+        $candUrl = "http://{$lanIp}{$scriptDir}/api.php";
+        if (!in_array($candUrl, $lanApiUrls, true)) {
+            $lanApiUrls[] = $candUrl;
+        }
+    }
+    if (!in_array("http://localhost{$scriptDir}/api.php", $lanApiUrls, true)) {
+        $lanApiUrls[] = "http://localhost{$scriptDir}/api.php";
+    }
+    $lanApiUrlsJson = json_encode($lanApiUrls, JSON_UNESCAPED_SLASHES);
+
     $activeSlug = Auth::tenantSlug();
     $apiToken   = (string)(Auth::getSecrets()['api_token'] ?? '');
+    $curSettings = getSettings();
+    $gdriveGasUrl = trim((string)($curSettings['gas_gdrive_webapp_url'] ?? ''));
+    $gdriveFolder = trim((string)($curSettings['gdrive_folder_name'] ?? 'Biovisa_Jamaah_PHU_Pasuruan'));
 
     foreach (glob($extDir . DIRECTORY_SEPARATOR . '*') as $file) {
         if (is_file($file)) {
@@ -127,14 +149,20 @@ if ($action === 'download_siskohat_ext') {
                     [
                         "const DEFAULT_API_BASE = 'http://localhost/e-visa/api.php';",
                         "const DEFAULT_LOCAL_API = 'http://localhost/e-visa/api.php';",
+                        "const DEFAULT_LAN_APIS = [];",
                         "const DEFAULT_API_TOKEN = '';",
-                        "const DEFAULT_LEMBAGA_SLUG = '';"
+                        "const DEFAULT_LEMBAGA_SLUG = '';",
+                        "const DEFAULT_GDRIVE_GAS_URL = '';",
+                        "const DEFAULT_GDRIVE_FOLDER = 'Biovisa_Jamaah_PHU_Pasuruan';"
                     ],
                     [
                         "const DEFAULT_API_BASE = '{$detectedApiUrl}';",
                         "const DEFAULT_LOCAL_API = '{$detectedApiUrl}';",
+                        "const DEFAULT_LAN_APIS = {$lanApiUrlsJson};",
                         "const DEFAULT_API_TOKEN = '{$apiToken}';",
-                        "const DEFAULT_LEMBAGA_SLUG = '{$activeSlug}';"
+                        "const DEFAULT_LEMBAGA_SLUG = '{$activeSlug}';",
+                        "const DEFAULT_GDRIVE_GAS_URL = '{$gdriveGasUrl}';",
+                        "const DEFAULT_GDRIVE_FOLDER = '{$gdriveFolder}';"
                     ],
                     $bgContent
                 );
@@ -151,6 +179,21 @@ if ($action === 'download_siskohat_ext') {
     header('Content-Disposition: attachment; filename="' . $zipFilename . '"');
     readfile($zipPath);
     @unlink($zipPath);
+    exit;
+}
+
+if ($action === 'download_scanner_agent') {
+    $agentPath = BASE_DIR . DIRECTORY_SEPARATOR . 'SILAHUT_Scanner_Agent.bat';
+    if (!is_file($agentPath)) {
+        http_response_code(404);
+        echo "File SILAHUT_Scanner_Agent.bat tidak ditemukan di server.";
+        exit;
+    }
+    header('Content-Type: application/octet-stream');
+    header('Content-Length: ' . filesize($agentPath));
+    header('Content-Disposition: attachment; filename="SILAHUT_Scanner_Agent.bat"');
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    readfile($agentPath);
     exit;
 }
 
@@ -229,10 +272,24 @@ if ($action === 'download_file') {
         exit;
     }
     $viewInline = !empty($_GET['inline']);
+    $fSize = filesize($path);
+    $fMtime = @filemtime($path) ?: 0;
+    $etag = '"' . md5($path . '_' . $fMtime . '_' . $fSize) . '"';
+
     header('Content-Type: image/jpeg');
-    header('Content-Length: ' . filesize($path));
+    header('ETag: ' . $etag);
+    if ($viewInline) {
+        header('Cache-Control: private, max-age=3600');
+        $ifNoneMatch = trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));
+        if ($ifNoneMatch !== '' && $ifNoneMatch === $etag) {
+            http_response_code(304);
+            exit;
+        }
+    } else {
+        header('Cache-Control: no-cache, must-revalidate');
+    }
+    header('Content-Length: ' . $fSize);
     header('Content-Disposition: ' . ($viewInline ? 'inline' : 'attachment') . '; filename="' . $file . '"');
-    header('Cache-Control: no-cache, must-revalidate');
     readfile($path);
     exit;
 }
@@ -458,21 +515,73 @@ function jsonResponse(array $payload, int $status = 200): void
 }
 
 /**
+ * Helper: Langsung simpan 1 berkas dokumen kategori apa pun (1_Paspor s/d 7_Foto) ke Google Drive
+ * sekaligus menyimpan link file GDrive ke peta lokal agar tombol "Buka di Google Drive" langsung aktif.
+ */
+function syncDocumentFileToGDriveNow(string $catKey, string $filePath, string $finalFilename, ?array $matchedRec, array $settings): array
+{
+    $cats = getSiskohatDocCategories();
+    $catMeta = $cats[$catKey] ?? ['label' => $catKey, 'gdrive_subfolder' => ''];
+    $sub = (string)($catMeta['gdrive_subfolder'] ?? '');
+    $gasUrl = trim((string)($settings['gas_gdrive_webapp_url'] ?? ''));
+
+    if ($gasUrl === '') {
+        return ['ok' => false, 'file_id' => '', 'file_url' => '', 'subfolder' => $sub, 'error' => 'URL Web App Google Drive belum diisi.'];
+    }
+    if (!is_file($filePath)) {
+        return ['ok' => false, 'file_id' => '', 'file_url' => '', 'subfolder' => $sub, 'error' => 'Berkas tidak ditemukan.'];
+    }
+
+    $docRec = [
+        'filename' => $finalFilename,
+        'nama' => $matchedRec['nama'] ?? pathinfo($finalFilename, PATHINFO_FILENAME),
+        'paspor' => $matchedRec['paspor'] ?? '-',
+        'enrollment_id' => $matchedRec['enrollment_id'] ?? $catMeta['label'],
+        'size_kb' => round(filesize($filePath) / 1024, 2),
+        'custom_path' => $filePath,
+        'subfolder' => $sub
+    ];
+
+    $gdRes = GDriveSync::uploadCustomDocToDrive($docRec, $settings);
+    if (!empty($gdRes['ok'])) {
+        $fid  = (string)($gdRes['file_id'] ?? '');
+        $furl = (string)($gdRes['file_url'] ?? '');
+        saveGDriveDocLink($catKey, $finalFilename, $fid, $furl);
+        return [
+            'ok' => true,
+            'file_id' => $fid,
+            'file_url' => $furl,
+            'subfolder' => $sub,
+            'error' => ''
+        ];
+    }
+
+    return [
+        'ok' => false,
+        'file_id' => '',
+        'file_url' => '',
+        'subfolder' => $sub,
+        'error' => (string)($gdRes['error'] ?? 'Gagal mengunggah ke Google Drive.')
+    ];
+}
+
+/**
  * Helper: Simpan / perbarui record hasil proses email & upload ke GDrive bila aktif
  */
 function upsertAndSyncRecord(array $processedRecord, array $settings): array
 {
     $records = getRecords();
 
-    // Upload ke Google Drive muchammad.ali.sanjaya@gmail.com jika auto_upload_gdrive aktif dan URL tersedia
-    if (!empty($settings['auto_upload_gdrive']) && !empty($settings['gas_gdrive_webapp_url'])) {
+    // Langsung simpan berkas Biovisa ke sub-folder 6_Biovisa Google Drive jika URL Web App tersedia
+    if (!empty($settings['gas_gdrive_webapp_url'])) {
         $driveRes = GDriveSync::uploadFileToDrive($processedRecord, $settings);
         if ($driveRes['ok']) {
             $processedRecord['gdrive_uploaded'] = true;
             $processedRecord['gdrive_file_id'] = $driveRes['file_id'];
             $processedRecord['gdrive_url'] = $driveRes['file_url'];
             $processedRecord['gdrive_error'] = '';
-            addSyncLog('success', "File {$processedRecord['filename']} ({$processedRecord['size_kb']} KB) berhasil diunggah ke GDrive {$settings['target_gdrive_email']}.");
+            saveGDriveDocLink('biovisa', (string)($processedRecord['filename'] ?? ''), (string)$driveRes['file_id'], (string)$driveRes['file_url']);
+            addSyncLog('success', "File {$processedRecord['filename']} ({$processedRecord['size_kb']} KB) langsung tersimpan ke GDrive (6_Biovisa) {$settings['target_gdrive_email']}.");
         } else {
             $processedRecord['gdrive_uploaded'] = false;
             $processedRecord['gdrive_error'] = $driveRes['error'];
@@ -527,7 +636,7 @@ switch ($action) {
         $isSuper = Auth::isSuperAdmin();
         $records  = $isSuper ? getAllTenantsRecords() : getRecords();
         $jamaah   = getJamaahMaster();
-        $logs     = loadJsonFile(getLogsFile(), []);
+        $logs     = getSyncLogs(40);
 
         // Untuk Super Admin: hitung kelengkapan dokumen per tenant aktif (konteks landing)
         $currentSlug = Auth::tenantSlug();
@@ -889,6 +998,7 @@ switch ($action) {
         $processed = BiovisaProcessor::processIncomingEmail($emailData, $settings, $jamaah);
         $saved = upsertAndSyncRecord($processed, $settings);
         addSyncLog('success', "Konversi Biovisa berhasil dibuat: {$saved['filename']} ({$saved['size_kb']} KB)");
+        triggerBackgroundGitHubPush("Auto-sync manual Biovisa {$saved['filename']}");
 
         jsonResponse([
             'ok' => true,
@@ -1049,14 +1159,15 @@ switch ($action) {
         $rec['size_kb'] = $savedImg['size_kb'];
         $rec['processed_at'] = date('Y-m-d H:i:s');
 
-        // Re-upload ke GDrive jika sudah terkonfigurasi
-        if (!empty($settings['auto_upload_gdrive']) && !empty($settings['gas_gdrive_webapp_url'])) {
+        // Langsung simpan ke Google Drive (sub-folder 6_Biovisa) jika URL Web App terkonfigurasi
+        if (!empty($settings['gas_gdrive_webapp_url'])) {
             $driveRes = GDriveSync::uploadFileToDrive($rec, $settings);
             if ($driveRes['ok']) {
                 $rec['gdrive_uploaded'] = true;
                 $rec['gdrive_file_id'] = $driveRes['file_id'];
                 $rec['gdrive_url'] = $driveRes['file_url'];
                 $rec['gdrive_error'] = '';
+                saveGDriveDocLink('biovisa', $newFilename, (string)$driveRes['file_id'], (string)$driveRes['file_url']);
             }
         }
 
@@ -1065,6 +1176,7 @@ switch ($action) {
             jsonResponse(['ok' => false, 'error' => 'Gagal menulis records.json. Periksa izin folder data.'], 500);
         }
         addSyncLog('info', "Data diperbarui menjadi {$newFilename} ({$rec['size_kb']} KB)");
+        triggerBackgroundGitHubPush("Auto-sync update Biovisa {$newFilename}");
 
         jsonResponse([
             'ok' => true,
@@ -1106,6 +1218,7 @@ switch ($action) {
         }
         saveRecords($remaining);
         addSyncLog('info', "Menghapus {$deletedCount} data Biovisa dari daftar lokal.");
+        triggerBackgroundGitHubPush("Auto-sync hapus {$deletedCount} data Biovisa");
         jsonResponse(['ok' => true, 'deleted_count' => $deletedCount, 'message' => "{$deletedCount} data Biovisa berhasil dihapus."]);
         break;
 
@@ -1140,6 +1253,7 @@ switch ($action) {
                 $records[$idx]['gdrive_file_id'] = $res['file_id'];
                 $records[$idx]['gdrive_url'] = $res['file_url'];
                 $records[$idx]['gdrive_error'] = '';
+                saveGDriveDocLink('biovisa', (string)($rec['filename'] ?? ''), (string)$res['file_id'], (string)$res['file_url']);
                 $successCount++;
             } else {
                 $records[$idx]['gdrive_uploaded'] = false;
@@ -1150,14 +1264,24 @@ switch ($action) {
 
         saveRecords($records);
 
-        if ($successCount === 0 && $lastError !== '') {
+        // Jika upload massal (tanpa targetId), sekalian dorong seluruh dokumen 7 kategori (1_Paspor s/d 7_Foto) yang belum ada di GDrive
+        $extraDocsUploaded = 0;
+        if ($targetId === '') {
+            $push7 = pushMissingSevenDocsToGDrive($settings);
+            $extraDocsUploaded = intval($push7['uploaded'] ?? 0);
+        }
+
+        $totalUp = $successCount + $extraDocsUploaded;
+        if ($totalUp === 0 && $lastError !== '') {
             jsonResponse(['ok' => false, 'error' => $lastError]);
         }
 
         jsonResponse([
             'ok' => true,
-            'uploaded_count' => $successCount,
-            'message' => "Berhasil mengunggah {$successCount} file ke Google Drive ({$settings['target_gdrive_email']})."
+            'uploaded_count' => $totalUp,
+            'message' => $totalUp > 0
+                ? "Berhasil mengunggah {$totalUp} berkas dokumen langsung ke Google Drive ({$settings['target_gdrive_email']})."
+                : "Seluruh berkas dokumen sudah tersimpan di Google Drive ({$settings['target_gdrive_email']})."
         ]);
         break;
 
@@ -1273,7 +1397,7 @@ switch ($action) {
         break;
 
     case 'clear_logs':
-        saveJsonFile(getLogsFile(), []);
+        clearSyncLogs();
         addSyncLog('info', 'Riwayat log aktivitas telah dibersihkan.');
         jsonResponse(['ok' => true, 'message' => 'Log berhasil dibersihkan.']);
         break;
@@ -1484,11 +1608,41 @@ switch ($action) {
         break;
 
     case 'list_scanners':
+        // Proteksi: Driver scanner pada server HANYA boleh dipanggil oleh komputer server sendiri (127.0.0.1 / ::1).
+        // Jika diakses dari komputer lain di jaringan (LAN), blokir agar tidak memunculkan daftar/dialog scanner milik server.
+        $remoteAddr = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+        $isClientOnServerPc = in_array($remoteAddr, ['127.0.0.1', '::1', 'localhost'], true);
+        if (!$isClientOnServerPc) {
+            jsonResponse([
+                'ok' => false,
+                'is_remote_client' => true,
+                'remote_ip' => $remoteAddr,
+                'server_hostname' => gethostname() ?: 'SERVER',
+                'count' => 0,
+                'devices' => [],
+                'has_hardware_scanner' => false,
+                'error' => "Anda mengakses dari komputer klien ({$remoteAddr}). Jalankan SILAHUT_Scanner_Agent.bat di komputer Anda agar driver & jendela scan tampil di komputer Anda, bukan di komputer server."
+            ]);
+        }
         $res = ScannerBridge::listActiveScanners();
+        $res['hostname'] = gethostname() ?: 'SERVER';
+        $res['is_remote_client'] = false;
         jsonResponse($res);
         break;
 
     case 'scan_jamaah_doc':
+        // Proteksi ketat: Cegah komputer klien memicu jendela Windows Scan (WIA) pada layar komputer Server!
+        $remoteAddr = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+        $isClientOnServerPc = in_array($remoteAddr, ['127.0.0.1', '::1', 'localhost'], true);
+        if (!$isClientOnServerPc) {
+            jsonResponse([
+                'ok' => false,
+                'is_remote_client' => true,
+                'remote_ip' => $remoteAddr,
+                'error' => "Pemindaian diblokir di sisi server karena Anda mengakses dari komputer klien ({$remoteAddr}). Silakan unduh & jalankan SILAHUT_Scanner_Agent.bat pada komputer Anda agar jendela scan muncul di komputer Anda sendiri."
+            ]);
+        }
+
         $rawInput = file_get_contents('php://input');
         $payload  = json_decode($rawInput, true) ?: $_POST;
 
@@ -1555,10 +1709,14 @@ switch ($action) {
         $destPath = $targetDir . DIRECTORY_SEPARATOR . $finalFilename;
         $limits = getSiskohatCategoryCompressLimits($catKey);
         $catMaxKb = floatval($limits['max_kb']);
+        $preserveScanCrop = !empty($payload['use_dialog']) || !empty($payload['preserve_scan_crop']);
         $gd = @imagecreatefromstring($rawBytes);
         if ($gd !== false) {
-            $gd = BiovisaProcessor::autoCropScannedDocument($gd);
-            $gd = BiovisaProcessor::refineScannedDocument($gd);
+            if (!$preserveScanCrop) {
+                $allowPersp = ($catKey !== 'foto');
+                $gd = BiovisaProcessor::autoCropScannedDocument($gd, 8, $allowPersp);
+            }
+            $gd = BiovisaProcessor::refineScannedDocument($gd, $catKey);
             BiovisaProcessor::saveGdAs50KbJpg(
                 $gd,
                 $destPath,
@@ -1574,22 +1732,23 @@ switch ($action) {
         $finalBytes = is_file($destPath) ? file_get_contents($destPath) : $rawBytes;
         $finalSizeKb = round(strlen($finalBytes) / 1024, 2);
 
-        $gdriveSynced = false;
-        if (!empty($settings['auto_upload_gdrive']) && !empty($settings['gas_gdrive_webapp_url']) && is_file($destPath)) {
-            $docRec = [
-                'filename' => $finalFilename,
-                'nama' => $matchedRec['nama'] ?? pathinfo($finalFilename, PATHINFO_FILENAME),
-                'paspor' => $matchedRec['paspor'] ?? '-',
-                'enrollment_id' => $catMeta['label'],
-                'size_kb' => $finalSizeKb,
-                'custom_path' => $destPath,
-                'subfolder' => $catMeta['gdrive_subfolder']
-            ];
-            $gdRes = GDriveSync::uploadCustomDocToDrive($docRec, $settings);
-            $gdriveSynced = !empty($gdRes['ok']);
+        $gdSync = syncDocumentFileToGDriveNow($catKey, $destPath, $finalFilename, $matchedRec, $settings);
+        $gdriveSynced = !empty($gdSync['ok']);
+        if ($catKey === 'biovisa' && $gdriveSynced && $matchedRec) {
+            foreach ($records as $rIdx => $rItem) {
+                if (($rItem['id'] ?? '') === ($matchedRec['id'] ?? '')) {
+                    $records[$rIdx]['gdrive_uploaded'] = true;
+                    $records[$rIdx]['gdrive_file_id'] = $gdSync['file_id'];
+                    $records[$rIdx]['gdrive_url'] = $gdSync['file_url'];
+                    $records[$rIdx]['gdrive_error'] = '';
+                    saveRecords($records);
+                    break;
+                }
+            }
         }
 
-        addSyncLog('success', "Berhasil scan dari [{$scanRes['scanner_name']}] -> {$finalFilename} ({$finalSizeKb} KB) pada kategori {$catMeta['label']}.");
+        $gdTag = $gdriveSynced ? " & langsung tersimpan di Google Drive ({$catMeta['gdrive_subfolder']})" : '';
+        addSyncLog('success', "Berhasil scan dari [{$scanRes['scanner_name']}] -> {$finalFilename} ({$finalSizeKb} KB) pada kategori {$catMeta['label']}{$gdTag}.");
         triggerBackgroundGitHubPush("Auto-sync hasil scan dokumen {$catMeta['short']} ({$finalFilename}) ke GitHub Pages & Cloud DB");
         jsonResponse([
             'ok' => true,
@@ -1601,7 +1760,9 @@ switch ($action) {
             'size_bytes' => strlen($finalBytes),
             'data_url' => 'data:image/jpeg;base64,' . base64_encode($finalBytes),
             'gdrive_synced' => $gdriveSynced,
-            'message' => "Berhasil scan dari [{$scanRes['scanner_name']}] -> {$finalFilename} ({$finalSizeKb} KB <= {$catMaxKb} KB)!"
+            'gdrive_url' => $gdSync['file_url'] ?? '',
+            'gdrive_error' => $gdSync['error'] ?? '',
+            'message' => "Berhasil scan dari [{$scanRes['scanner_name']}] -> {$finalFilename} ({$finalSizeKb} KB <= {$catMaxKb} KB){$gdTag}!"
         ]);
         break;
 
@@ -1683,10 +1844,14 @@ switch ($action) {
             $destPath = $targetDir . DIRECTORY_SEPARATOR . $finalFilename;
 
             $limits = getSiskohatCategoryCompressLimits($catKey);
+            $preserveScanCrop = !empty($_POST['preserve_scan_crop']);
             $gd = @imagecreatefromstring($rawBytes);
             if ($gd !== false) {
-                $gd = BiovisaProcessor::autoCropScannedDocument($gd);
-                $gd = BiovisaProcessor::refineScannedDocument($gd);
+                if (!$preserveScanCrop) {
+                    $allowPersp = ($catKey !== 'foto');
+                    $gd = BiovisaProcessor::autoCropScannedDocument($gd, 8, $allowPersp);
+                }
+                $gd = BiovisaProcessor::refineScannedDocument($gd, $catKey);
                 BiovisaProcessor::saveGdAs50KbJpg(
                     $gd,
                     $destPath,
@@ -1701,20 +1866,20 @@ switch ($action) {
 
             $finalSizeKb = is_file($destPath) ? round(filesize($destPath) / 1024, 2) : 0;
 
-            // Sinkronkan juga ke Sub-Folder Google Drive jika URL Web App GDrive sudah aktif
-            $gdriveSynced = false;
-            if (!empty($settings['auto_upload_gdrive']) && !empty($settings['gas_gdrive_webapp_url']) && is_file($destPath)) {
-                $docRec = [
-                    'filename' => $finalFilename,
-                    'nama' => $matchedRec['nama'] ?? pathinfo($finalFilename, PATHINFO_FILENAME),
-                    'paspor' => $matchedRec['paspor'] ?? '-',
-                    'enrollment_id' => $matchedRec['enrollment_id'] ?? $catMeta['label'],
-                    'size_kb' => $finalSizeKb,
-                    'custom_path' => $destPath,
-                    'subfolder' => $catMeta['gdrive_subfolder']
-                ];
-                $gdRes = GDriveSync::uploadCustomDocToDrive($docRec, $settings);
-                $gdriveSynced = !empty($gdRes['ok']);
+            // Langsung simpan ke Sub-Folder Google Drive (1_Paspor s/d 7_Foto)
+            $gdSync = syncDocumentFileToGDriveNow($catKey, $destPath, $finalFilename, $matchedRec, $settings);
+            $gdriveSynced = !empty($gdSync['ok']);
+            if ($catKey === 'biovisa' && $gdriveSynced && $matchedRec) {
+                foreach ($records as $rIdx => $rItem) {
+                    if (($rItem['id'] ?? '') === ($matchedRec['id'] ?? '')) {
+                        $records[$rIdx]['gdrive_uploaded'] = true;
+                        $records[$rIdx]['gdrive_file_id'] = $gdSync['file_id'];
+                        $records[$rIdx]['gdrive_url'] = $gdSync['file_url'];
+                        $records[$rIdx]['gdrive_error'] = '';
+                        saveRecords($records);
+                        break;
+                    }
+                }
             }
 
             $savedFiles[] = [
@@ -1724,17 +1889,123 @@ switch ($action) {
                 'size_kb' => $finalSizeKb,
                 'matched_paspor' => $matchedRec['paspor'] ?? '',
                 'matched_nama' => $matchedRec['nama'] ?? '',
-                'gdrive_synced' => $gdriveSynced
+                'gdrive_synced' => $gdriveSynced,
+                'gdrive_url' => $gdSync['file_url'] ?? '',
+                'gdrive_error' => $gdSync['error'] ?? ''
             ];
         }
 
-        addSyncLog('success', "Berhasil menyimpan " . count($savedFiles) . " file pada kategori {$catMeta['label']}.");
+        $fromClientScanner = !empty($_POST['from_client_scanner']);
+        $clientScannerName = trim((string)($_POST['scanner_name'] ?? ''));
+        $clientHostname    = trim((string)($_POST['client_hostname'] ?? ''));
+        $firstSaved        = $savedFiles[0] ?? null;
+        $gdriveSyncedCount = count(array_filter($savedFiles, fn($sf) => !empty($sf['gdrive_synced'])));
+
+        if ($fromClientScanner && $firstSaved) {
+            $hostTag = $clientHostname !== '' ? " ({$clientHostname})" : '';
+            $scLabel = ($clientScannerName !== '' ? $clientScannerName : 'Scanner Komputer Klien') . $hostTag;
+            $gdTag   = !empty($firstSaved['gdrive_synced']) ? " & langsung tersimpan di Google Drive ({$catMeta['gdrive_subfolder']})" : '';
+            addSyncLog('success', "Berhasil scan dari [{$scLabel}] -> {$firstSaved['filename']} ({$firstSaved['size_kb']} KB) pada kategori {$catMeta['label']}{$gdTag}.");
+            triggerBackgroundGitHubPush("Auto-sync hasil scan dokumen {$catMeta['short']} ({$firstSaved['filename']}) ke GitHub Pages & Cloud DB");
+            $catLimits = getSiskohatCategoryCompressLimits($catKey);
+            $catMaxKb  = floatval($catLimits['max_kb']);
+            jsonResponse([
+                'ok' => true,
+                'count' => count($savedFiles),
+                'saved' => $savedFiles,
+                'filename' => $firstSaved['filename'],
+                'size_kb' => $firstSaved['size_kb'],
+                'scanner_name' => $scLabel,
+                'gdrive_synced' => !empty($firstSaved['gdrive_synced']),
+                'gdrive_url' => $firstSaved['gdrive_url'] ?? '',
+                'record' => $targetId !== '' ? ['id' => $targetId] : null,
+                'message' => "Berhasil scan dari [{$scLabel}] -> {$firstSaved['filename']} ({$firstSaved['size_kb']} KB <= {$catMaxKb} KB){$gdTag}!"
+            ]);
+        }
+
+        $gdSummaryTag = $gdriveSyncedCount > 0
+            ? " ({$gdriveSyncedCount}/" . count($savedFiles) . " langsung tersimpan ke Google Drive folder {$catMeta['gdrive_subfolder']})"
+            : '';
+        addSyncLog('success', "Berhasil menyimpan " . count($savedFiles) . " file pada kategori {$catMeta['label']}{$gdSummaryTag}.");
         triggerBackgroundGitHubPush("Auto-sync upload " . count($savedFiles) . " dokumen {$catMeta['short']} ke GitHub Pages & Cloud DB");
         jsonResponse([
             'ok' => true,
             'count' => count($savedFiles),
+            'gdrive_synced_count' => $gdriveSyncedCount,
             'saved' => $savedFiles,
-            'message' => "Berhasil menyimpan " . count($savedFiles) . " file dokumen pada kategori {$catMeta['label']}!"
+            'message' => "Berhasil menyimpan " . count($savedFiles) . " file dokumen pada kategori {$catMeta['label']}{$gdSummaryTag}!"
+        ]);
+        break;
+
+    case 'detect_doc_corners':
+        $rawInput = file_get_contents('php://input');
+        $payload = json_decode($rawInput, true) ?: $_POST ?: $_GET;
+        $id = trim((string)($payload['id'] ?? $_GET['id'] ?? ''));
+        $catKey = strtolower(trim((string)($payload['category'] ?? $_GET['category'] ?? 'biovisa')));
+        $hintSlug = trim((string)($payload['lembaga'] ?? $payload['lembaga_slug'] ?? $_GET['lembaga'] ?? ''));
+
+        $cats = getSiskohatDocCategories();
+        if (!isset($cats[$catKey]) || $id === '') {
+            jsonResponse(['ok' => false, 'error' => 'Parameter jamaah atau kategori tidak valid.'], 400);
+        }
+
+        bindTenantFromRecordPayload(['lembaga' => $hintSlug]);
+        $located = locateRecordInTenantStores($id, $hintSlug);
+        if (!$located) {
+            jsonResponse(['ok' => false, 'error' => 'Data jamaah tidak ditemukan.'], 404);
+        }
+        $tenantSlug = $located['slug'];
+        tenantBindPaths($tenantSlug);
+        $matched = $located['record'];
+
+        $found = findJamaahDocFile(
+            $catKey,
+            (string)($matched['paspor'] ?? ''),
+            (string)($matched['nama'] ?? ''),
+            $catKey === 'biovisa' ? (string)($matched['filename'] ?? '') : '',
+            $tenantSlug
+        );
+        if (!$found || empty($found['path']) || !is_file($found['path'])) {
+            jsonResponse(['ok' => false, 'error' => 'File gambar tidak ditemukan.'], 404);
+        }
+
+        $rawBytes = @file_get_contents($found['path']);
+        $gd = ($rawBytes !== false && $rawBytes !== '') ? @imagecreatefromstring($rawBytes) : false;
+        if ($gd === false) {
+            jsonResponse(['ok' => false, 'error' => 'Format gambar tidak didukung.'], 400);
+        }
+
+        $w = imagesx($gd);
+        $h = imagesy($gd);
+        $quad = BiovisaProcessor::detectDocumentQuad($gd);
+        imagedestroy($gd);
+
+        if ($quad !== null && !empty($quad['points'])) {
+            jsonResponse([
+                'ok' => true,
+                'detected' => true,
+                'width' => $w,
+                'height' => $h,
+                'skew_deg' => $quad['skew_deg'] ?? 0,
+                'points' => $quad['points']
+            ]);
+        }
+
+        // Default bingkai 4 titik dengan margin 6% bila dokumen sudah memenuhi seluruh bingkai
+        $padX = round($w * 0.06, 2);
+        $padY = round($h * 0.06, 2);
+        jsonResponse([
+            'ok' => true,
+            'detected' => false,
+            'width' => $w,
+            'height' => $h,
+            'skew_deg' => 0,
+            'points' => [
+                ['x' => $padX, 'y' => $padY],
+                ['x' => round($w - $padX, 2), 'y' => $padY],
+                ['x' => round($w - $padX, 2), 'y' => round($h - $padY, 2)],
+                ['x' => $padX, 'y' => round($h - $padY, 2)]
+            ]
         ]);
         break;
 
@@ -1800,8 +2071,25 @@ switch ($action) {
         $beforeW = $imgW;
         $beforeH = $imgH;
 
-        if ($autoOnly) {
-            $gd = BiovisaProcessor::autoCropScannedDocument($gd);
+        $rotateOnly = !empty($payload['rotate_only']);
+        $rotateDeg  = intval($payload['rotate_deg'] ?? 0);
+        $perspPoints = (isset($payload['perspective_points']) && is_array($payload['perspective_points']) && count($payload['perspective_points']) === 4)
+            ? $payload['perspective_points']
+            : null;
+
+        if ($rotateDeg !== 0) {
+            $gd = BiovisaProcessor::rotateGdImage($gd, $rotateDeg);
+        }
+
+        if ($rotateOnly) {
+            if ($rotateDeg === 0) {
+                imagedestroy($gd);
+                jsonResponse(['ok' => false, 'error' => 'Sudut rotasi gambar tidak valid.'], 400);
+            }
+        } elseif ($perspPoints !== null) {
+            $gd = BiovisaProcessor::perspectiveWarpGd($gd, $perspPoints);
+        } elseif ($autoOnly) {
+            $gd = BiovisaProcessor::autoCropScannedDocument($gd, 6, true);
         } else {
             $x = intval($payload['x'] ?? 0);
             $y = intval($payload['y'] ?? 0);
@@ -1814,17 +2102,9 @@ switch ($action) {
             $gd = BiovisaProcessor::cropGdRect($gd, $x, $y, $cw, $ch);
         }
 
-        $afterW = imagesx($gd);
-        $afterH = imagesy($gd);
-        if ($autoOnly && $afterW === $beforeW && $afterH === $beforeH) {
-            imagedestroy($gd);
-            jsonResponse([
-                'ok' => false,
-                'error' => 'Auto-crop tidak mendeteksi tepi dokumen. Gunakan Crop Manual atau perkecil area crop.'
-            ], 400);
+        if (!$rotateOnly) {
+            $gd = BiovisaProcessor::refineScannedDocument($gd, $catKey);
         }
-
-        $gd = BiovisaProcessor::refineScannedDocument($gd);
         $savedImg = BiovisaProcessor::saveGdAs50KbJpg(
             $gd,
             $destPath,
@@ -1835,46 +2115,37 @@ switch ($action) {
         imagedestroy($gd);
 
         $finalFilename = basename($destPath);
-        $gdriveSynced = false;
-        if (!empty($settings['auto_upload_gdrive']) && !empty($settings['gas_gdrive_webapp_url']) && is_file($destPath)) {
-            $docRec = [
-                'filename' => $finalFilename,
-                'nama' => $matched['nama'] ?? pathinfo($finalFilename, PATHINFO_FILENAME),
-                'paspor' => $matched['paspor'] ?? '-',
-                'enrollment_id' => $matched['enrollment_id'] ?? $catMeta['label'],
-                'size_kb' => $savedImg['size_kb'],
-                'custom_path' => $destPath,
-                'subfolder' => $catMeta['gdrive_subfolder'] ?? ''
-            ];
-            if ($catKey === 'biovisa') {
-                $matched['size_kb'] = $savedImg['size_kb'];
-                $matched['size_bytes'] = $savedImg['size_bytes'];
-                $gdRes = GDriveSync::uploadFileToDrive($matched, $settings);
-            } else {
-                $gdRes = GDriveSync::uploadCustomDocToDrive($docRec, $settings);
-            }
-            $gdriveSynced = !empty($gdRes['ok']);
-            if ($catKey === 'biovisa' && $gdriveSynced) {
-                $matched['gdrive_uploaded'] = true;
-                $matched['gdrive_file_id'] = $gdRes['file_id'] ?? ($matched['gdrive_file_id'] ?? '');
-                $matched['gdrive_url'] = $gdRes['file_url'] ?? ($matched['gdrive_url'] ?? '');
-                $matched['gdrive_error'] = '';
-            }
+        if ($catKey === 'biovisa') {
+            $matched['size_kb'] = $savedImg['size_kb'];
+            $matched['size_bytes'] = $savedImg['size_bytes'];
+        }
+        $gdSync = syncDocumentFileToGDriveNow($catKey, $destPath, $finalFilename, $matched, $settings);
+        $gdriveSynced = !empty($gdSync['ok']);
+        if ($catKey === 'biovisa' && $gdriveSynced) {
+            $matched['gdrive_uploaded'] = true;
+            $matched['gdrive_file_id'] = $gdSync['file_id'] ?? ($matched['gdrive_file_id'] ?? '');
+            $matched['gdrive_url'] = $gdSync['file_url'] ?? ($matched['gdrive_url'] ?? '');
+            $matched['gdrive_error'] = '';
         }
 
         $updatedRecord = null;
-        if ($catKey === 'biovisa' && $matchedIdx >= 0) {
-            $matched['size_bytes'] = $savedImg['size_bytes'];
-            $matched['size_kb'] = $savedImg['size_kb'];
+        if ($matchedIdx >= 0) {
+            if ($catKey === 'biovisa') {
+                $matched['size_bytes'] = $savedImg['size_bytes'];
+                $matched['size_kb'] = $savedImg['size_kb'];
+            }
             $matched['processed_at'] = date('Y-m-d H:i:s');
             $records[$matchedIdx] = $matched;
             saveRecords($records);
             $updatedRecord = $matched;
         }
 
-        $modeLabel = $autoOnly ? 'Auto-crop' : 'Crop manual';
-        addSyncLog('success', "{$modeLabel} {$catMeta['short']} {$matched['nama']} -> {$finalFilename} ({$savedImg['size_kb']} KB)");
-        triggerBackgroundGitHubPush("Auto-sync hasil crop dokumen {$catMeta['short']} ({$finalFilename})");
+        $modeLabel = $rotateOnly
+            ? "Rotasi {$rotateDeg}°"
+            : ($perspPoints !== null ? 'Perspektif 4-Titik & Jernih' : ($autoOnly ? 'Auto Perspektif & Jernih' : 'Crop manual'));
+        $gdTag = $gdriveSynced ? " & tersimpan di GDrive ({$catMeta['gdrive_subfolder']})" : '';
+        addSyncLog('success', "{$modeLabel} {$catMeta['short']} {$matched['nama']} -> {$finalFilename} ({$savedImg['size_kb']} KB){$gdTag}");
+        triggerBackgroundGitHubPush("Auto-sync hasil {$modeLabel} dokumen {$catMeta['short']} ({$finalFilename})");
 
         jsonResponse([
             'ok' => true,
@@ -1882,9 +2153,11 @@ switch ($action) {
             'filename' => $finalFilename,
             'size_kb' => $savedImg['size_kb'],
             'size_bytes' => $savedImg['size_bytes'],
+            'quality' => $savedImg['quality'] ?? 85,
             'gdrive_synced' => $gdriveSynced,
+            'gdrive_url' => $gdSync['file_url'] ?? '',
             'record' => $updatedRecord,
-            'message' => "Berhasil crop & kompres ({$savedImg['size_kb']} KB <= {$limits['max_kb']} KB) untuk {$catMeta['label']}."
+            'message' => "Berhasil {$modeLabel} ({$savedImg['size_kb']} KB <= {$limits['max_kb']} KB, jernih & terang){$gdTag} untuk {$catMeta['label']}."
         ]);
         break;
 
@@ -1927,26 +2200,36 @@ switch ($action) {
         break;
 
     case 'sync_gdrive_7docs':
+        @set_time_limit(300);
         $settings = getSettings();
         $gasUrl   = trim((string)($settings['gas_gdrive_webapp_url'] ?? ''));
         if ($gasUrl === '') {
             jsonResponse(['ok' => false, 'error' => 'URL Web App Google Drive belum diisi di Konfigurasi Integrasi.'], 400);
         }
 
+        // 1. Dorong (PUSH) semua berkas dokumen lokal (1_Paspor s/d 7_Foto) yang belum ada di Google Drive
+        $pushRes = pushMissingSevenDocsToGDrive($settings);
+        $pushedCount = intval($pushRes['uploaded'] ?? 0);
+
+        // 2. Tarik (PULL) semua berkas dari 7 Sub-Folder Google Drive yang belum ada di lokal
         $pulledCount = pullMissingSevenDocsFromGDrive($settings);
 
-        addSyncLog('success', "Sinkronisasi 7 Folder Google Drive selesai: {$pulledCount} file dokumen baru diunduh ke server.");
-        if ($pulledCount > 0) {
-            triggerBackgroundGitHubPush("Auto-sync {$pulledCount} dokumen dari 7 Folder GDrive ke GitHub Pages");
+        addSyncLog('success', "Sinkronisasi 2-Arah 7 Folder Google Drive selesai: {$pushedCount} file diunggah ke GDrive, {$pulledCount} file ditarik ke server.");
+        if ($pulledCount > 0 || $pushedCount > 0) {
+            triggerBackgroundGitHubPush("Auto-sync 2-arah 7 Folder GDrive (+{$pushedCount} upload, +{$pulledCount} pull)");
         } else {
             writeCloudSyncBundle();
         }
         jsonResponse([
             'ok' => true,
+            'pushed_count' => $pushedCount,
             'pulled_count' => $pulledCount,
-            'message' => $pulledCount > 0
-                ? "Berhasil menarik {$pulledCount} file dokumen baru dari 7 Sub-Folder Google Drive!"
-                : "7 Sub-Folder Google Drive sudah sinkron (1_Paspor s/d 7_Foto siap digunakan)."
+            'failed_count' => intval($pushRes['failed'] ?? 0),
+            'root_folder_url' => (string)($pushRes['root_folder_url'] ?? ''),
+            'by_category' => $pushRes['by_category'] ?? [],
+            'message' => ($pushedCount > 0 || $pulledCount > 0)
+                ? "Sinkronisasi 2-Arah GDrive selesai: {$pushedCount} berkas disimpan ke Google Drive & {$pulledCount} berkas ditarik ke server!"
+                : "Seluruh berkas pada 7 Sub-Folder Google Drive (1_Paspor s/d 7_Foto) sudah 100% sinkron!"
         ]);
         break;
 

@@ -191,14 +191,45 @@ $clientEngineJs = <<<JS
     loadTenantState(activeTenantSlug);
 
     const DOC_CAT_META = {
-        paspor:      { num: 1, key: 'paspor',      short: 'Paspor',      label: '1. Scan Halaman Pertama Paspor',               subfolder: '1_Paspor',      max_kb: 49.5 },
+        paspor:      { num: 1, key: 'paspor',      short: 'Paspor',      label: '1. Scan Halaman Pertama Paspor',               subfolder: '1_Paspor',      max_kb: 198 },
         endorsement: { num: 2, key: 'endorsement', short: 'Endorsement', label: '2. Scan/Upload Halaman Endorsement',           subfolder: '2_Endorsement', max_kb: 49.5 },
         vaksin:      { num: 3, key: 'vaksin',      short: 'Vaksin',      label: '3. Scan/Upload Keterangan Vaksin Meningitis *', subfolder: '3_Vaksin',      max_kb: 49.5 },
         kitas:       { num: 4, key: 'kitas',       short: 'KITAS',       label: '4. Scan/Upload Keterangan KITAS',              subfolder: '4_Kitas',       max_kb: 49.5 },
         pendukung:   { num: 5, key: 'pendukung',   short: 'Pendukung',   label: '5. Scan/Upload Dokumen Pendukung',             subfolder: '5_Pendukung',   max_kb: 49.5 },
         biovisa:     { num: 6, key: 'biovisa',     short: 'Biovisa',     label: '6. Scan/Upload Biovisa (jpeg)',                subfolder: '6_Biovisa',     max_kb: 49.5 },
-        foto:        { num: 7, key: 'foto',        short: 'Foto',        label: '7. Scan/Upload Foto Terbaru',                  subfolder: '7_Foto',        max_kb: 49.5 }
+        foto:        { num: 7, key: 'foto',        short: 'Foto',        label: '7. Scan/Upload Foto Terbaru',                  subfolder: '7_Foto',        max_kb: 98 }
     };
+
+    function pushDataUrlToGDrive(catKey, filename, dataUrl, recMeta = {}) {
+        try {
+            const gasUrl = String((ghSettings && ghSettings.gas_gdrive_webapp_url) || '').trim();
+            if (!gasUrl || !dataUrl || !filename) return false;
+            const catMeta = DOC_CAT_META[catKey] || DOC_CAT_META.biovisa;
+            const b64Clean = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+            if (!b64Clean) return false;
+            origFetch(gasUrl, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({
+                    action: 'upload_biovisa',
+                    filename: filename,
+                    mime_type: 'image/jpeg',
+                    base64_file: b64Clean,
+                    folder_name: ghSettings.gdrive_folder_name || 'Biovisa_Jamaah_PHU_Pasuruan',
+                    folder_id: ghSettings.gdrive_folder_id || '',
+                    subfolder: catMeta.subfolder,
+                    nama: recMeta.nama || filename,
+                    paspor: recMeta.paspor || '-',
+                    enrollment_id: recMeta.enrollment_id || catMeta.label,
+                    size_kb: recMeta.size_kb || ''
+                })
+            }).catch(() => {});
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
 
     function ensureRecordSevenDocs(rec) {
         if (!rec || typeof rec !== 'object') return rec;
@@ -426,7 +457,7 @@ $clientEngineJs = <<<JS
             const filesInCat = Array.isArray(gCats[catKey]) ? gCats[catKey] : [];
             filesInCat.forEach(gf => {
                 const gName = String(gf.filename || '');
-                if (!gName) return;
+                if (!gName || gName.toUpperCase().startsWith('_SILAHUT_')) return;
                 const baseUpper = gName.replace(/\\.[^.]+$/, '').toUpperCase();
                 ghRecords.forEach(rec => {
                     const p = String(rec.paspor || '').toUpperCase();
@@ -547,36 +578,57 @@ $clientEngineJs = <<<JS
                         settings: ghSettings,
                         records: ghRecords
                     };
+                    const snapJson = JSON.stringify(snapshot);
+                    const utf8Bytes = new TextEncoder().encode(snapJson);
+                    let binStr = '';
+                    for (let i = 0; i < utf8Bytes.length; i += 8192) {
+                        binStr += String.fromCharCode.apply(null, utf8Bytes.subarray(i, i + 8192));
+                    }
                     origFetch(gdriveUrl, {
                         method: 'POST',
                         mode: 'no-cors',
                         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                         body: JSON.stringify({
-                            action: 'save_cloud_db',
+                            action: 'upload_biovisa',
+                            filename: '_SILAHUT_CLOUD_DB.json',
+                            mime_type: 'application/json',
+                            base64_file: btoa(binStr),
                             folder_name: folderName,
-                            cloud_db_json: JSON.stringify(snapshot)
+                            subfolder: '6_Biovisa',
+                            nama: 'SILAHUT_CLOUD_DB',
+                            paspor: 'SYSTEM',
+                            enrollment_id: 'CLOUD_SYNC_DB'
                         })
                     }).catch(() => {});
                 } catch (e) {}
             } else {
-                try {
-                    const dbUrl = gdriveUrl + (gdriveUrl.includes('?') ? '&' : '?') + 'action=get_cloud_db&folder_name=' + encodeURIComponent(folderName) + '&_t=' + Date.now();
-                    const gRes = await origFetch(dbUrl);
-                    if (gRes.ok) {
-                        const gJson = await gRes.json();
-                        if (gJson && gJson.ok && gJson.found && gJson.bundle) {
-                            if (mergeSettingsFromBundle(gJson.bundle.settings, false)) anyUpdated = true;
-                            if (mergeRecordsFromBundle(gJson.bundle.records)) anyUpdated = true;
-                        }
-                    }
-                } catch (e) {}
-
                 try {
                     const listUrl = gdriveUrl + (gdriveUrl.includes('?') ? '&' : '?') + 'action=list_gdrive_docs&folder_name=' + encodeURIComponent(folderName) + '&_t=' + Date.now();
                     const lRes = await origFetch(listUrl);
                     if (lRes.ok) {
                         const lJson = await lRes.json();
                         if (lJson && lJson.ok && lJson.categories) {
+                            const bvList = Array.isArray(lJson.categories.biovisa) ? lJson.categories.biovisa : [];
+                            const dbFile = bvList.find(f => String(f.filename || '').toUpperCase() === '_SILAHUT_CLOUD_DB.JSON');
+                            if (dbFile && dbFile.file_id) {
+                                try {
+                                    const dlUrl = gdriveUrl + (gdriveUrl.includes('?') ? '&' : '?') + 'action=get_gdrive_file&file_id=' + encodeURIComponent(dbFile.file_id) + '&_t=' + Date.now();
+                                    const dlRes = await origFetch(dlUrl);
+                                    if (dlRes.ok) {
+                                        const dlJson = await dlRes.json();
+                                        if (dlJson && dlJson.ok && dlJson.base64) {
+                                            const bin = atob(dlJson.base64);
+                                            const bytes = new Uint8Array(bin.length);
+                                            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                                            const parsedDb = JSON.parse(new TextDecoder('utf-8').decode(bytes));
+                                            if (parsedDb && parsedDb.ok) {
+                                                if (mergeSettingsFromBundle(parsedDb.settings, false)) anyUpdated = true;
+                                                if (mergeRecordsFromBundle(parsedDb.records)) anyUpdated = true;
+                                            }
+                                        }
+                                    }
+                                } catch (e) {}
+                            }
                             if (mergeSevenDocsFromGDriveCategories(lJson.categories)) anyUpdated = true;
                         }
                     }
@@ -648,7 +700,396 @@ $clientEngineJs = <<<JS
         }
     }
 
-    async function compressUploadedFileToJpg(fileObj, maxKb = 49.5) {
+    // =========================================================================
+    // CLIENT-SIDE PERSPECTIVE CROP (HOMOGRAPHY) & HIGH-CLARITY DOCUMENT ENGINE
+    // =========================================================================
+    function orderQuadCornersJs(pts) {
+        const cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) / 4;
+        const cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) / 4;
+        const sorted = pts.slice().sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+        let tlIdx = 0, minSum = Infinity;
+        sorted.forEach((p, i) => {
+            if (p.x + p.y < minSum) { minSum = p.x + p.y; tlIdx = i; }
+        });
+        return [sorted[tlIdx], sorted[(tlIdx + 1) % 4], sorted[(tlIdx + 2) % 4], sorted[(tlIdx + 3) % 4]];
+    }
+
+    function solveHomographyJs(from, to) {
+        const A = [], b = [];
+        for (let i = 0; i < 4; i++) {
+            const u = from[i].x, v = from[i].y, x = to[i].x, y = to[i].y;
+            A.push([u, v, 1, 0, 0, 0, -x * u, -x * v]); b.push(x);
+            A.push([0, 0, 0, u, v, 1, -y * u, -y * v]); b.push(y);
+        }
+        for (let col = 0; col < 8; col++) {
+            let pivot = col, maxVal = Math.abs(A[col][col]);
+            for (let r = col + 1; r < 8; r++) {
+                if (Math.abs(A[r][col]) > maxVal) { maxVal = Math.abs(A[r][col]); pivot = r; }
+            }
+            if (maxVal < 1e-9) return null;
+            if (pivot !== col) {
+                [A[col], A[pivot]] = [A[pivot], A[col]];
+                [b[col], b[pivot]] = [b[pivot], b[col]];
+            }
+            const diag = A[col][col];
+            for (let j = col; j < 8; j++) A[col][j] /= diag;
+            b[col] /= diag;
+            for (let r = 0; r < 8; r++) {
+                if (r === col) continue;
+                const f = A[r][col];
+                if (!f) continue;
+                for (let j = col; j < 8; j++) A[r][j] -= f * A[col][j];
+                b[r] -= f * b[col];
+            }
+        }
+        return b;
+    }
+
+    function detectDocumentQuadCanvas(srcCanvas) {
+        const w = srcCanvas.width, h = srcCanvas.height;
+        if (w < 120 || h < 120) return null;
+        const scale = Math.min(1, 240 / Math.max(w, h));
+        const pw = Math.max(48, Math.round(w * scale));
+        const ph = Math.max(48, Math.round(h * scale));
+        const pc = document.createElement('canvas');
+        pc.width = pw; pc.height = ph;
+        const pCtx = pc.getContext('2d');
+        pCtx.drawImage(srcCanvas, 0, 0, pw, ph);
+        const data = pCtx.getImageData(0, 0, pw, ph).data;
+
+        const ring = Math.max(2, Math.round(Math.min(pw, ph) * 0.03));
+        const bgRs = [], bgGs = [], bgBs = [], bgLums = [];
+        const addBg = (x, y) => {
+            const o = (y * pw + x) * 4;
+            bgRs.push(data[o]); bgGs.push(data[o + 1]); bgBs.push(data[o + 2]);
+            bgLums.push((data[o] * 299 + data[o + 1] * 587 + data[o + 2] * 114) / 1000);
+        };
+        for (let x = 0; x < pw; x++) {
+            for (let k = 0; k < ring; k++) { addBg(x, k); addBg(x, ph - 1 - k); }
+        }
+        for (let y = ring; y < ph - ring; y++) {
+            for (let k = 0; k < ring; k++) { addBg(k, y); addBg(pw - 1 - k, y); }
+        }
+        bgRs.sort((a, b) => a - b); bgGs.sort((a, b) => a - b); bgBs.sort((a, b) => a - b); bgLums.sort((a, b) => a - b);
+        const mid = Math.floor(bgLums.length / 2);
+        const bgR = bgRs[mid], bgG = bgGs[mid], bgB = bgBs[mid], bgLum = bgLums[mid];
+        const iqr = Math.max(6, bgLums[Math.floor(bgLums.length * 0.75)] - bgLums[Math.floor(bgLums.length * 0.25)]);
+        if (iqr > 36) return null;
+
+        // Validasi bingkai luar harus seragam (latar belakang polos, bukan paspor yang sudah pas bingkai!)
+        let uniBorder = 0;
+        for (let i = 0; i < bgLums.length; i++) {
+            const bd = Math.abs(bgRs[i] - bgR) + Math.abs(bgGs[i] - bgG) + Math.abs(bgBs[i] - bgB);
+            if (bd <= 48 && Math.abs(bgLums[i] - bgLum) <= 26) uniBorder++;
+        }
+        if ((uniBorder / Math.max(1, bgLums.length)) < 0.72) return null;
+
+        // Minimal 3 dari 4 sudut bingkai harus cocok dengan latar belakang
+        const cPts = [[1, 1], [pw - 2, 1], [pw - 2, ph - 2], [1, ph - 2]];
+        let bgHits = 0;
+        for (const [cx0, cy0] of cPts) {
+            const o = (cy0 * pw + cx0) * 4;
+            const cr = data[o], cg = data[o + 1], cb = data[o + 2];
+            const cl = (cr * 299 + cg * 587 + cb * 114) / 1000;
+            if (Math.abs(cr - bgR) + Math.abs(cg - bgG) + Math.abs(cb - bgB) <= 54 && Math.abs(cl - bgLum) <= 30) bgHits++;
+        }
+        if (bgHits < 3) return null;
+
+        const distThresh = Math.max(38, Math.min(110, Math.round(iqr * 2.6 + 28)));
+        const lumThresh = Math.max(20, Math.min(68, Math.round(iqr * 1.8 + 16)));
+
+        const totalPx = pw * ph;
+        const mask = new Uint8Array(totalPx);
+        let fgCount = 0;
+        for (let i = 0; i < totalPx; i++) {
+            const o = i * 4;
+            const r = data[o], g = data[o + 1], b = data[o + 2];
+            const lum = (r * 299 + g * 587 + b * 114) / 1000;
+            if (Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB) >= distThresh || Math.abs(lum - bgLum) >= lumThresh) {
+                mask[i] = 1; fgCount++;
+            }
+        }
+        if (fgCount < totalPx * 0.14 || fgCount > totalPx * 0.94) return null;
+
+        const visited = new Uint8Array(totalPx);
+        let bestSize = 0, bestBoundary = [];
+        const q = new Int32Array(totalPx);
+        for (let i = 0; i < totalPx; i++) {
+            if (!mask[i] || visited[i]) continue;
+            let head = 0, tail = 0;
+            q[tail++] = i; visited[i] = 1;
+            const boundary = [];
+            while (head < tail) {
+                const cur = q[head++];
+                const cx = cur % pw, cy = Math.floor(cur / pw);
+                let isEdge = (cx === 0 || cy === 0 || cx === pw - 1 || cy === ph - 1);
+                if (cx > 0) { const n = cur - 1; if (mask[n]) { if (!visited[n]) { visited[n] = 1; q[tail++] = n; } } else isEdge = true; }
+                if (cx < pw - 1) { const n = cur + 1; if (mask[n]) { if (!visited[n]) { visited[n] = 1; q[tail++] = n; } } else isEdge = true; }
+                if (cy > 0) { const n = cur - pw; if (mask[n]) { if (!visited[n]) { visited[n] = 1; q[tail++] = n; } } else isEdge = true; }
+                if (cy < ph - 1) { const n = cur + pw; if (mask[n]) { if (!visited[n]) { visited[n] = 1; q[tail++] = n; } } else isEdge = true; }
+                if (isEdge) boundary.push({ x: cx, y: cy });
+            }
+            if (tail > bestSize) { bestSize = tail; bestBoundary = boundary; }
+        }
+        if (bestSize < totalPx * 0.14 || bestBoundary.length < 16) return null;
+        if ((bestSize / Math.max(1, fgCount)) < 0.72) return null;
+
+        // Convex hull (Andrew's Monotone Chain)
+        bestBoundary.sort((a, b) => a.x === b.x ? a.y - b.y : a.x - b.x);
+        const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+        const lower = [], upper = [];
+        for (const p of bestBoundary) {
+            while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+            lower.push(p);
+        }
+        for (let i = bestBoundary.length - 1; i >= 0; i--) {
+            const p = bestBoundary[i];
+            while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+            upper.push(p);
+        }
+        lower.pop(); upper.pop();
+        const hull = lower.concat(upper);
+        if (hull.length < 4) return null;
+
+        // Reduce hull to 4 corners
+        const quad = hull.slice();
+        while (quad.length > 4) {
+            let minIdx = 0, minArea = Infinity;
+            const n = quad.length;
+            for (let i = 0; i < n; i++) {
+                const a = quad[(i + n - 1) % n], b = quad[i], c = quad[(i + 1) % n];
+                const area2 = Math.abs(a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+                if (area2 < minArea) { minArea = area2; minIdx = i; }
+            }
+            quad.splice(minIdx, 1);
+        }
+        const ordered = orderQuadCornersJs(quad);
+        let qArea = 0;
+        for (let i = 0; i < 4; i++) {
+            const j = (i + 1) % 4;
+            qArea += ordered[i].x * ordered[j].y - ordered[j].x * ordered[i].y;
+        }
+        qArea = Math.abs(qArea) * 0.5;
+        if (qArea < totalPx * 0.16 || qArea > totalPx * 0.97 || (bestSize / Math.max(1, qArea)) < 0.76) return null;
+
+        // Validasi 4 sudut dalam harus realistis (72°..108°)
+        for (let i = 0; i < 4; i++) {
+            const prev = ordered[(i + 3) % 4], curr = ordered[i], next = ordered[(i + 1) % 4];
+            const ux = prev.x - curr.x, uy = prev.y - curr.y, vx = next.x - curr.x, vy = next.y - curr.y;
+            const mag = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+            if (mag < 1e-6) return null;
+            const ang = Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / mag))) * 180 / Math.PI;
+            if (ang < 72 || ang > 108) return null;
+        }
+
+        const [tl, tr, br, bl] = ordered;
+        const topSigned = Math.atan2(tr.y - tl.y, tr.x - tl.x) * 180 / Math.PI;
+        const botSigned = Math.atan2(br.y - bl.y, br.x - bl.x) * 180 / Math.PI;
+        if (Math.abs(topSigned - botSigned) > 14) return null;
+        const leftAng = Math.abs(90 - Math.abs(Math.atan2(bl.y - tl.y, bl.x - tl.x) * 180 / Math.PI));
+        const rightAng = Math.abs(90 - Math.abs(Math.atan2(br.y - tr.y, br.x - tr.x) * 180 / Math.PI));
+        const maxSkew = Math.max(Math.abs(topSigned), Math.abs(botSigned), leftAng, rightAng);
+        if (maxSkew > 32) return null;
+
+        const topLen = Math.hypot(tr.x - tl.x, tr.y - tl.y), botLen = Math.hypot(br.x - bl.x, br.y - bl.y);
+        const leftLen = Math.hypot(bl.x - tl.x, bl.y - tl.y), rightLen = Math.hypot(br.x - tr.x, br.y - tr.y);
+        const perspDist = Math.max(
+            Math.abs(topLen - botLen) / Math.max(1, Math.max(topLen, botLen)),
+            Math.abs(leftLen - rightLen) / Math.max(1, Math.max(leftLen, rightLen))
+        );
+        if (perspDist > 0.22) return null;
+
+        const edgeTolX = Math.max(3, pw * 0.03), edgeTolY = Math.max(3, ph * 0.03);
+        let touchCnt = 0;
+        if (Math.min(tl.x, bl.x) <= edgeTolX) touchCnt++;
+        if (Math.max(tr.x, br.x) >= pw - 1 - edgeTolX) touchCnt++;
+        if (Math.min(tl.y, tr.y) <= edgeTolY) touchCnt++;
+        if (Math.max(bl.y, br.y) >= ph - 1 - edgeTolY) touchCnt++;
+        if (touchCnt >= 3 && maxSkew < 3) return null;
+
+        const cx = (tl.x + tr.x + br.x + bl.x) / 4, cy = (tl.y + tr.y + br.y + bl.y) / 4;
+        const points = ordered.map(p => ({
+            x: Math.max(0, Math.min(w - 1, (cx + (p.x - cx) * 1.012) * (w / pw))),
+            y: Math.max(0, Math.min(h - 1, (cy + (p.y - cy) * 1.012) * (h / ph)))
+        }));
+        return {
+            points,
+            skew_deg: Number(maxSkew.toFixed(2)),
+            should_warp: maxSkew >= 1.8 || perspDist >= 0.03 || (qArea / totalPx) <= 0.88
+        };
+    }
+
+    function perspectiveWarpCanvas(srcCanvas, rawPoints, maxOutputDim = 1200) {
+        const srcW = srcCanvas.width, srcH = srcCanvas.height;
+        const ordered = orderQuadCornersJs(rawPoints.map(p => ({
+            x: Math.max(0, Math.min(srcW - 1, Number(p.x) || 0)),
+            y: Math.max(0, Math.min(srcH - 1, Number(p.y) || 0))
+        })));
+        const [tl, tr, br, bl] = ordered;
+        let outW = Math.round(Math.max(Math.hypot(tr.x - tl.x, tr.y - tl.y), Math.hypot(br.x - bl.x, br.y - bl.y)));
+        let outH = Math.round(Math.max(Math.hypot(bl.x - tl.x, bl.y - tl.y), Math.hypot(br.x - tr.x, br.y - tr.y)));
+        if (outW < 40 || outH < 40) return srcCanvas;
+        if (Math.max(outW, outH) > maxOutputDim) {
+            const r = maxOutputDim / Math.max(outW, outH);
+            outW = Math.max(40, Math.round(outW * r));
+            outH = Math.max(40, Math.round(outH * r));
+        }
+
+        const dstCorners = [{ x: 0, y: 0 }, { x: outW - 1, y: 0 }, { x: outW - 1, y: outH - 1 }, { x: 0, y: outH - 1 }];
+        const H = solveHomographyJs(dstCorners, ordered);
+        if (!H) return srcCanvas;
+
+        const srcData = srcCanvas.getContext('2d').getImageData(0, 0, srcW, srcH).data;
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outW; outCanvas.height = outH;
+        const oCtx = outCanvas.getContext('2d');
+        const outImg = oCtx.createImageData(outW, outH);
+        const dst = outImg.data;
+        const [h0, h1, h2, h3, h4, h5, h6, h7] = H;
+        const maxX = srcW - 1, maxY = srcH - 1;
+
+        for (let v = 0; v < outH; v++) {
+            const h1v2 = h1 * v + h2, h4v5 = h4 * v + h5, h7v1 = h7 * v + 1;
+            for (let u = 0; u < outW; u++) {
+                const denom = h6 * u + h7v1;
+                const dOff = (v * outW + u) * 4;
+                if (!denom) { dst[dOff] = dst[dOff + 1] = dst[dOff + 2] = 255; dst[dOff + 3] = 255; continue; }
+                const sx = (h0 * u + h1v2) / denom;
+                const sy = (h3 * u + h4v5) / denom;
+                if (sx < 0 || sy < 0 || sx > maxX || sy > maxY) {
+                    dst[dOff] = dst[dOff + 1] = dst[dOff + 2] = 255; dst[dOff + 3] = 255; continue;
+                }
+                const x0 = Math.floor(sx), y0 = Math.floor(sy);
+                const x1 = x0 < maxX ? x0 + 1 : maxX, y1 = y0 < maxY ? y0 + 1 : maxY;
+                const fx = sx - x0, fy = sy - y0;
+                const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+                const o00 = (y0 * srcW + x0) * 4, o10 = (y0 * srcW + x1) * 4, o01 = (y1 * srcW + x0) * 4, o11 = (y1 * srcW + x1) * 4;
+                dst[dOff]     = Math.round(srcData[o00] * w00 + srcData[o10] * w10 + srcData[o01] * w01 + srcData[o11] * w11);
+                dst[dOff + 1] = Math.round(srcData[o00 + 1] * w00 + srcData[o10 + 1] * w10 + srcData[o01 + 1] * w01 + srcData[o11 + 1] * w11);
+                dst[dOff + 2] = Math.round(srcData[o00 + 2] * w00 + srcData[o10 + 2] * w10 + srcData[o01 + 2] * w01 + srcData[o11 + 2] * w11);
+                dst[dOff + 3] = 255;
+            }
+        }
+        oCtx.putImageData(outImg, 0, 0);
+        return outCanvas;
+    }
+
+    function enhanceDocumentClarityCanvas(canvas, catKey = 'paspor') {
+        const w = canvas.width, h = canvas.height;
+        if (w < 20 || h < 20) return canvas;
+        const isPhoto = String(catKey || '').toLowerCase() === 'foto';
+        const ctx = canvas.getContext('2d');
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const d = imgData.data;
+
+        const histR = new Int32Array(256), histG = new Int32Array(256), histB = new Int32Array(256);
+        let cnt = 0;
+        const step = Math.max(1, Math.floor((w * h) / 40000));
+        for (let i = 0; i < w * h; i += step) {
+            const o = i * 4;
+            histR[d[o]]++; histG[d[o + 1]]++; histB[d[o + 2]]++; cnt++;
+        }
+        const pct = (hist, p) => {
+            const t = Math.round(cnt * p); let a = 0;
+            for (let i = 0; i < 256; i++) { a += hist[i]; if (a >= t) return i; }
+            return 255;
+        };
+        const loPct = isPhoto ? 0.01 : 0.015, hiPct = isPhoto ? 0.99 : 0.965;
+        const loR = pct(histR, loPct), loG = pct(histG, loPct), loB = pct(histB, loPct);
+        const hiR = pct(histR, hiPct), hiG = pct(histG, hiPct), hiB = pct(histB, hiPct);
+        const loC = Math.min(loR, loG, loB), hiC = Math.max(hiR, hiG, hiB);
+        const blend = isPhoto ? 0.25 : 0.55;
+        const minR = Math.min(42, Math.round(loC * (1 - blend) + loR * blend));
+        const minG = Math.min(42, Math.round(loC * (1 - blend) + loG * blend));
+        const minB = Math.min(42, Math.round(loC * (1 - blend) + loB * blend));
+        const maxR = Math.max(175, minR + 30, Math.round(hiC * (1 - blend) + hiR * blend));
+        const maxG = Math.max(175, minG + 30, Math.round(hiC * (1 - blend) + hiG * blend));
+        const maxB = Math.max(175, minB + 30, Math.round(hiC * (1 - blend) + hiB * blend));
+        const gamma = isPhoto ? 0.94 : 0.87, strength = isPhoto ? 0.55 : 0.82;
+
+        const mkLut = (lo, hi) => {
+            const lut = new Uint8Array(256), span = Math.max(1, hi - lo);
+            for (let i = 0; i < 256; i++) {
+                const n = Math.max(0, Math.min(1, (i - lo) / span));
+                const mapped = Math.pow(n, gamma) * 255;
+                lut[i] = Math.max(0, Math.min(255, Math.round(i * (1 - strength) + mapped * strength)));
+            }
+            return lut;
+        };
+        const lutR = mkLut(minR, maxR), lutG = mkLut(minG, maxG), lutB = mkLut(minB, maxB);
+        for (let i = 0; i < d.length; i += 4) {
+            d[i] = lutR[d[i]]; d[i + 1] = lutG[d[i + 1]]; d[i + 2] = lutB[d[i + 2]];
+        }
+
+        // Mild unsharp mask sharpening (3x3 Laplacian) agar huruf tajam meski ukuran file <= 50 KB
+        const srcCopy = new Uint8ClampedArray(d);
+        const amt = isPhoto ? 0.16 : 0.28;
+        for (let y = 1; y < h - 1; y++) {
+            for (let x = 1; x < w - 1; x++) {
+                const o = (y * w + x) * 4;
+                const up = o - w * 4, dn = o + w * 4, lf = o - 4, rt = o + 4;
+                for (let c = 0; c < 3; c++) {
+                    const lap = 4 * srcCopy[o + c] - srcCopy[up + c] - srcCopy[dn + c] - srcCopy[lf + c] - srcCopy[rt + c];
+                    d[o + c] = Math.max(0, Math.min(255, Math.round(srcCopy[o + c] + amt * lap)));
+                }
+            }
+        }
+        ctx.putImageData(imgData, 0, 0);
+        return canvas;
+    }
+
+    async function compressCanvasToJpgTarget(srcCanvas, maxKb = 49.5) {
+        const effMaxKb = Math.min(200, Math.max(10, Number(maxKb) || 49.5));
+        const maxBytes = effMaxKb <= 50.5 ? 50500 : Math.floor(effMaxKb * 1024);
+        const targetMinQ = effMaxKb <= 55 ? 0.72 : 0.80;
+        const maxDimCap = effMaxKb <= 55 ? 1020 : (effMaxKb <= 110 ? 1280 : 1520);
+
+        let w = srcCanvas.width, h = srcCanvas.height;
+        if (Math.max(w, h) > maxDimCap) {
+            const r = maxDimCap / Math.max(w, h);
+            w = Math.max(180, Math.round(w * r));
+            h = Math.max(180, Math.round(h * r));
+        }
+
+        let bestDataUrl = '', bestQ = 0;
+        for (let step = 0; step < 6; step++) {
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(srcCanvas, 0, 0, w, h);
+
+            let low = 0.22, high = 0.94, candUrl = '', candQ = 0;
+            for (let i = 0; i < 8; i++) {
+                const mid = (low + high) / 2;
+                const dUrl = c.toDataURL('image/jpeg', mid);
+                const exactBytes = Math.floor(((dUrl.split(',')[1] || '').length * 3) / 4);
+                if (exactBytes <= maxBytes) {
+                    candUrl = dUrl; candQ = mid; low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            if (candUrl && candQ > bestQ) {
+                bestDataUrl = candUrl; bestQ = candQ;
+                if (bestQ >= targetMinQ) break;
+            }
+            w = Math.max(180, Math.round(w * 0.82));
+            h = Math.max(180, Math.round(h * 0.82));
+            if (Math.max(w, h) < 360) break;
+        }
+        if (!bestDataUrl) {
+            bestDataUrl = srcCanvas.toDataURL('image/jpeg', 0.22);
+        }
+        if (effMaxKb <= 50.5) {
+            return padJpegDataUrlToTarget50KB(bestDataUrl, 46000, maxBytes);
+        }
+        const bytesLen = Math.floor(((bestDataUrl.split(',')[1] || '').length * 3) / 4);
+        return { dataUrl: bestDataUrl, size_bytes: bytesLen, size_kb: Number((bytesLen / 1024).toFixed(2)) };
+    }
+
+    async function compressUploadedFileToJpg(fileObj, maxKb = 49.5, catKey = 'paspor', autoPerspective = true) {
         const dataUrlOrig = await new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(reader.result);
@@ -658,60 +1099,25 @@ $clientEngineJs = <<<JS
         const img = await loadCanvasImg(dataUrlOrig);
         let w = img.naturalWidth || img.width || 800;
         let h = img.naturalHeight || img.height || 1000;
-        const maxDim = 960;
-        if (w > maxDim || h > maxDim) {
-            const ratio = Math.min(maxDim / w, maxDim / h);
-            w = Math.max(320, Math.round(w * ratio));
-            h = Math.max(320, Math.round(h * ratio));
+        if (Math.max(w, h) > 1500) {
+            const r = 1500 / Math.max(w, h);
+            w = Math.round(w * r); h = Math.round(h * r);
         }
+        let workCanvas = document.createElement('canvas');
+        workCanvas.width = w; workCanvas.height = h;
+        const wCtx = workCanvas.getContext('2d');
+        wCtx.fillStyle = '#FFFFFF';
+        wCtx.fillRect(0, 0, w, h);
+        wCtx.drawImage(img, 0, 0, w, h);
 
-        const maxBytes = 50500; // <= 49.31 KB (Strict <= 50 KB)
-        let bestDataUrl = '';
-        let bestBytes = 999999;
-
-        // Loop pengecilan dimensi jika pada kualitas rendah pun masih > 50 KB
-        for (let scaleStep = 0; scaleStep < 5; scaleStep++) {
-            const canvas = document.createElement('canvas');
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, w, h);
-            ctx.drawImage(img, 0, 0, w, h);
-
-            let low = 0.14, high = 0.94;
-            let candidateUrl = '';
-            let candidateBytes = 999999;
-
-            for (let i = 0; i < 8; i++) {
-                const mid = (low + high) / 2;
-                const dUrl = canvas.toDataURL('image/jpeg', mid);
-                const b64Part = dUrl.split(',')[1] || '';
-                const exactBytes = Math.floor((b64Part.length * 3) / 4);
-                if (exactBytes <= maxBytes) {
-                    candidateUrl = dUrl;
-                    candidateBytes = exactBytes;
-                    low = mid;
-                } else {
-                    high = mid;
-                }
+        if (autoPerspective && String(catKey).toLowerCase() !== 'foto') {
+            const quad = detectDocumentQuadCanvas(workCanvas);
+            if (quad && quad.should_warp && quad.points) {
+                workCanvas = perspectiveWarpCanvas(workCanvas, quad.points, 1200);
             }
-
-            if (candidateUrl && candidateBytes <= maxBytes) {
-                bestDataUrl = candidateUrl;
-                bestBytes = candidateBytes;
-                break;
-            }
-
-            // Jika pada kualitas 0.14 masih > 50 KB, perkecil dimensi gambar 78% lalu ulangi
-            w = Math.max(260, Math.round(w * 0.78));
-            h = Math.max(260, Math.round(h * 0.78));
-            bestDataUrl = canvas.toDataURL('image/jpeg', 0.14);
-            bestBytes = Math.floor(((bestDataUrl.split(',')[1] || '').length * 3) / 4);
         }
-
-        // Sesuaikan agar ukuran tepat berada di rentang 46 - 49.4 KB (<= 50 KB) sama persis seperti di Lokal
-        return padJpegDataUrlToTarget50KB(bestDataUrl, 46000, maxBytes);
+        workCanvas = enhanceDocumentClarityCanvas(workCanvas, catKey);
+        return compressCanvasToJpgTarget(workCanvas, maxKb);
     }
 
     function addGhLog(type, message) {
@@ -1018,6 +1424,9 @@ $clientEngineJs = <<<JS
         } else if (href.includes('action=download_siskohat_ext')) {
             a.href = 'SILAHUT_Auto_Siskohat_Extension.zip';
             a.setAttribute('download', 'SILAHUT_Auto_Siskohat_Extension.zip');
+        } else if (href.includes('action=download_scanner_agent')) {
+            a.href = 'SILAHUT_Scanner_Agent.bat';
+            a.setAttribute('download', 'SILAHUT_Scanner_Agent.bat');
         } else if (href.includes('action=download_file')) {
             const u = new URL(href, location.href);
             const fn = u.searchParams.get('file') || '';
@@ -1034,6 +1443,10 @@ $clientEngineJs = <<<JS
         document.querySelectorAll('a[href*="action=download_siskohat_ext"]').forEach(a => {
             a.href = 'SILAHUT_Auto_Siskohat_Extension.zip';
             a.setAttribute('download', 'SILAHUT_Auto_Siskohat_Extension.zip');
+        });
+        document.querySelectorAll('a[href*="action=download_scanner_agent"]').forEach(a => {
+            a.href = 'SILAHUT_Scanner_Agent.bat';
+            a.setAttribute('download', 'SILAHUT_Scanner_Agent.bat');
         });
         document.querySelectorAll('img[src*="api.php?action=download_file"]').forEach(img => {
             try {
@@ -1213,6 +1626,7 @@ $clientEngineJs = <<<JS
 
                             const rendered = await renderBiovisaCanvas50KB({ nama, paspor, enrollment_id: enrollId, enrollment_time: enrollTime });
                             ghImages[filename] = rendered.dataUrl;
+                            const pushedGd = pushDataUrlToGDrive('biovisa', filename, rendered.dataUrl, { nama, paspor, enrollment_id: enrollId, size_kb: rendered.size_kb });
 
                             const rec = {
                                 id: 'bv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -1232,7 +1646,7 @@ $clientEngineJs = <<<JS
                                 source_account_label: acc.label || '',
                                 lembaga_slug: activeTenantSlug,
                                 processed_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
-                                gdrive_uploaded: false
+                                gdrive_uploaded: pushedGd
                             };
                             ghRecords.unshift(rec);
                             newRecords.push(rec);
@@ -1266,6 +1680,7 @@ $clientEngineJs = <<<JS
             const filename = `\${nama}_\${paspor}.jpg`;
             const rendered = await renderBiovisaCanvas50KB({ nama, paspor, enrollment_id: enroll, enrollment_time: eTime });
             ghImages[filename] = rendered.dataUrl;
+            const pushedGd = pushDataUrlToGDrive('biovisa', filename, rendered.dataUrl, { nama, paspor, enrollment_id: enroll, size_kb: rendered.size_kb });
 
             const rec = {
                 id: 'bv_' + Date.now(),
@@ -1280,7 +1695,7 @@ $clientEngineJs = <<<JS
                 lembaga_slug: activeTenantSlug,
                 to_email: ghSettings.source_email || 'phujtmkopasuruan@gmail.com',
                 processed_at: eTime,
-                gdrive_uploaded: false
+                gdrive_uploaded: pushedGd
             };
             ghRecords.unshift(rec);
             addGhLog('info', `[Simulasi Email Masuk] \${filename} (\${rendered.size_kb} KB) berhasil dibuat.`);
@@ -1297,6 +1712,7 @@ $clientEngineJs = <<<JS
             const filename = `\${nama}_\${paspor}.jpg`;
             const rendered = await renderBiovisaCanvas50KB({ nama, paspor, enrollment_id: enroll, enrollment_time: eTime });
             ghImages[filename] = rendered.dataUrl;
+            const pushedGd = pushDataUrlToGDrive('biovisa', filename, rendered.dataUrl, { nama, paspor, enrollment_id: enroll, size_kb: rendered.size_kb });
 
             const rec = {
                 id: 'bv_' + Date.now(),
@@ -1311,7 +1727,7 @@ $clientEngineJs = <<<JS
                 lembaga_slug: activeTenantSlug,
                 to_email: ghSettings.source_email || 'phujtmkopasuruan@gmail.com',
                 processed_at: eTime,
-                gdrive_uploaded: false
+                gdrive_uploaded: pushedGd
             };
             ghRecords.unshift(rec);
             addGhLog('success', `Konversi manual berhasil dibuat: \${filename} (\${rendered.size_kb} KB)`);
@@ -1329,6 +1745,7 @@ $clientEngineJs = <<<JS
             const filename = `\${nama}_\${paspor}.jpg`;
             const rendered = await renderBiovisaCanvas50KB({ nama, paspor, enrollment_id: enroll, enrollment_time: ghRecords[idx].enrollment_time });
             ghImages[filename] = rendered.dataUrl;
+            const pushedGd = pushDataUrlToGDrive('biovisa', filename, rendered.dataUrl, { nama, paspor, enrollment_id: enroll, size_kb: rendered.size_kb });
 
             ghRecords[idx].nama = nama;
             ghRecords[idx].paspor = paspor;
@@ -1336,6 +1753,7 @@ $clientEngineJs = <<<JS
             ghRecords[idx].filename = filename;
             ghRecords[idx].size_bytes = rendered.size_bytes;
             ghRecords[idx].size_kb = rendered.size_kb;
+            if (pushedGd) ghRecords[idx].gdrive_uploaded = true;
             saveGhState();
             await syncMultiComputerCloudState(true, false);
             return makeJsonRes({ ok: true, message: `Berhasil mengubah nama file menjadi \${filename}`, record: ghRecords[idx] });
@@ -1391,29 +1809,21 @@ $clientEngineJs = <<<JS
                 }
             } catch (e) {}
 
-            // 2. Hubungi langsung jembatan WIA/TWAIN Scanner Windows lokal (http://localhost/e-visa/api.php)
+            // 2. Hubungi Agen Scanner Komputer Ini (http://127.0.0.1:18575) atau Laragon lokal di komputer ini
             try {
-                const ctrl = new AbortController();
-                const tId = setTimeout(() => ctrl.abort(), 2500);
-                const locRes = await origFetch('http://localhost/e-visa/api.php?action=list_scanners&_t=' + Date.now(), {
-                    credentials: 'include',
-                    signal: ctrl.signal
-                });
-                clearTimeout(tId);
-                if (locRes.ok) {
-                    const locJson = await locRes.json();
-                    if (locJson && Array.isArray(locJson.devices)) {
-                        locJson.devices.forEach(pushUniqueDevice);
+                const ctrl0 = new AbortController();
+                const tId0 = setTimeout(() => ctrl0.abort(), 1800);
+                const agRes = await origFetch('http://127.0.0.1:18575/list_scanners?_t=' + Date.now(), { signal: ctrl0.signal });
+                clearTimeout(tId0);
+                if (agRes.ok) {
+                    const agJson = await agRes.json();
+                    if (agJson && Array.isArray(agJson.devices)) {
+                        agJson.devices.forEach(pushUniqueDevice);
                     }
                 }
             } catch (e) {}
 
-            // 3. Sertakan daftar driver WIA / TWAIN / Registry Imaging perangkat keras yang terdeteksi pada komputer
-            if (Array.isArray(INITIAL_SCANNERS)) {
-                INITIAL_SCANNERS.forEach(pushUniqueDevice);
-            }
-
-            // 4. Cek juga perangkat USB Document Scanner / Kamera Dokumen di browser komputer tersebut
+            // 3. Cek juga perangkat USB Document Scanner / Kamera Dokumen di browser komputer tersebut
             try {
                 if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
                     const mDevs = await navigator.mediaDevices.enumerateDevices();
@@ -1470,7 +1880,7 @@ $clientEngineJs = <<<JS
 
                     const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.92));
                     const fileObj = new File([blob], finalFilename, { type: 'image/jpeg' });
-                    const compressed = await compressUploadedFileToJpg(fileObj, 49.5);
+                    const compressed = await compressUploadedFileToJpg(fileObj, catMeta.max_kb || 49.5, catKey, true);
 
                     const cloudKey = catKey === 'biovisa' ? finalFilename : `\${catKey}:\${finalFilename}`;
                     ghImages[cloudKey] = compressed.dataUrl;
@@ -1560,6 +1970,12 @@ $clientEngineJs = <<<JS
                     ghImages[cloudKey] = padded.dataUrl;
                     if (catKey === 'biovisa') ghImages[finalFilename] = padded.dataUrl;
                     window.postMessage({ type: 'SILAHUT_CLOUD_IMAGE_UPDATE', key: cloudKey, dataUrl: padded.dataUrl }, '*');
+                    pushDataUrlToGDrive(catKey, finalFilename, padded.dataUrl, {
+                        nama: matchedRec ? matchedRec.nama : finalFilename,
+                        paspor: matchedRec ? matchedRec.paspor : '-',
+                        enrollment_id: matchedRec ? matchedRec.enrollment_id : catMeta.label,
+                        size_kb: padded.size_kb
+                    });
                 }
 
                 if (matchedRec) {
@@ -1631,7 +2047,8 @@ $clientEngineJs = <<<JS
                     ? `\${matchedRec.nama}_\${matchedRec.paspor}.jpg`
                     : (fObj.name.replace(/\\.[^.]+$/, '').toUpperCase() + '.jpg');
 
-                const compressed = await compressUploadedFileToJpg(fObj, catMeta.max_kb);
+                const preserveScanCrop = !!(bodyData && (bodyData.preserve_scan_crop === '1' || bodyData.preserve_scan_crop === true));
+                const compressed = await compressUploadedFileToJpg(fObj, catMeta.max_kb, catKey, !preserveScanCrop);
                 const cloudKey = catKey === 'biovisa' ? finalFilename : `\${catKey}:\${finalFilename}`;
                 ghImages[cloudKey] = compressed.dataUrl;
                 if (catKey === 'biovisa') {
@@ -1693,15 +2110,157 @@ $clientEngineJs = <<<JS
                 });
             }
 
-            addGhLog('success', `Berhasil mengunggah \${savedFiles.length} file pada kategori \${catMeta.label}.`);
+            const fromClientScanner = !!(bodyData && bodyData.from_client_scanner);
+            const firstSaved = savedFiles[0] || null;
+            addGhLog('success', fromClientScanner && firstSaved
+                ? `Berhasil scan dari [\${bodyData.scanner_name || 'Scanner Lokal'}] -> \${firstSaved.filename} (\${firstSaved.size_kb} KB) pada kategori \${catMeta.label}.`
+                : `Berhasil mengunggah \${savedFiles.length} file pada kategori \${catMeta.label}.`);
             saveGhState();
             await syncMultiComputerCloudState(true, false);
             return makeJsonRes({
                 ok: true,
                 count: savedFiles.length,
                 saved: savedFiles,
-                message: `Berhasil menyimpan \${savedFiles.length} file pada kategori \${catMeta.label}!`
+                filename: firstSaved ? firstSaved.filename : '',
+                size_kb: firstSaved ? firstSaved.size_kb : 0,
+                record: targetId ? { id: targetId } : null,
+                message: (fromClientScanner && firstSaved)
+                    ? `Berhasil scan dari [\${bodyData.scanner_name || 'Scanner Komputer Ini'}] -> \${firstSaved.filename} (\${firstSaved.size_kb} KB)!`
+                    : `Berhasil menyimpan \${savedFiles.length} file pada kategori \${catMeta.label}!`
             });
+        }
+
+        if (action === 'detect_doc_corners') {
+            const recId  = String(bodyData.id || u.searchParams.get('id') || '').trim();
+            const catKey = String(bodyData.category || u.searchParams.get('category') || 'biovisa').toLowerCase();
+            const rec = ghRecords.find(r => r && r.id === recId);
+            if (!rec) return makeJsonRes({ ok: false, error: 'Data jamaah tidak ditemukan.' });
+            ensureRecordSevenDocs(rec);
+            const docInfo = (rec.seven_docs && rec.seven_docs.docs && rec.seven_docs.docs[catKey]) || {};
+            const targetFn = docInfo.filename || rec.filename || `\${rec.nama}_\${rec.paspor}.jpg`;
+            const srcUrl = window.__resolveBiovisaImgUrl(targetFn, false, catKey);
+            try {
+                const img = await loadCanvasImg(srcUrl);
+                const w = img.naturalWidth || img.width || 800, h = img.naturalHeight || img.height || 600;
+                const c = document.createElement('canvas'); c.width = w; c.height = h;
+                c.getContext('2d').drawImage(img, 0, 0, w, h);
+                const quad = detectDocumentQuadCanvas(c);
+                if (quad && quad.points) {
+                    return makeJsonRes({ ok: true, detected: true, width: w, height: h, skew_deg: quad.skew_deg, points: quad.points });
+                }
+                const px = Math.round(w * 0.06), py = Math.round(h * 0.06);
+                return makeJsonRes({
+                    ok: true, detected: false, width: w, height: h, skew_deg: 0,
+                    points: [{ x: px, y: py }, { x: w - px, y: py }, { x: w - px, y: h - py }, { x: px, y: h - py }]
+                });
+            } catch (e) {
+                return makeJsonRes({ ok: false, error: 'Gagal mendeteksi sudut gambar: ' + e.message });
+            }
+        }
+
+        if (action === 'crop_jamaah_doc') {
+            const recId  = String(bodyData.id || '').trim();
+            const catKey = String(bodyData.category || 'biovisa').toLowerCase();
+            const catMeta = DOC_CAT_META[catKey] || DOC_CAT_META.biovisa;
+            const rotateOnly = !!bodyData.rotate_only;
+            const rotateDeg  = parseInt(bodyData.rotate_deg || 0, 10);
+            const perspPoints = (Array.isArray(bodyData.perspective_points) && bodyData.perspective_points.length === 4)
+                ? bodyData.perspective_points : null;
+
+            const rec = ghRecords.find(r => r && r.id === recId);
+            if (!rec) {
+                return makeJsonRes({ ok: false, error: 'Data jamaah tidak ditemukan.' });
+            }
+            ensureRecordSevenDocs(rec);
+            const docInfo = (rec.seven_docs && rec.seven_docs.docs && rec.seven_docs.docs[catKey]) || {};
+            const targetFn = docInfo.filename || rec.filename || `\${rec.nama}_\${rec.paspor}.jpg`;
+            const srcUrl = window.__resolveBiovisaImgUrl(targetFn, false, catKey);
+
+            try {
+                const img = await loadCanvasImg(srcUrl);
+                const srcW = img.naturalWidth || img.width || 768;
+                const srcH = img.naturalHeight || img.height || 1048;
+
+                // 1. Terapkan rotasi bila ada
+                const normDeg = ((rotateDeg % 360) + 360) % 360;
+                const swapDim = (normDeg === 90 || normDeg === 270);
+                const rotCanvas = document.createElement('canvas');
+                rotCanvas.width  = swapDim ? srcH : srcW;
+                rotCanvas.height = swapDim ? srcW : srcH;
+                const rCtx = rotCanvas.getContext('2d');
+                rCtx.fillStyle = '#FFFFFF';
+                rCtx.fillRect(0, 0, rotCanvas.width, rotCanvas.height);
+                rCtx.save();
+                rCtx.translate(rotCanvas.width / 2, rotCanvas.height / 2);
+                rCtx.rotate((normDeg * Math.PI) / 180);
+                rCtx.drawImage(img, -srcW / 2, -srcH / 2, srcW, srcH);
+                rCtx.restore();
+
+                let workCanvas = rotCanvas;
+                // 2. Terapkan perspektif 4-titik / auto perspektif / crop manual
+                if (perspPoints) {
+                    workCanvas = perspectiveWarpCanvas(rotCanvas, perspPoints, 1200);
+                } else if (bodyData.auto) {
+                    const quad = detectDocumentQuadCanvas(rotCanvas);
+                    if (quad && quad.should_warp && quad.points) {
+                        workCanvas = perspectiveWarpCanvas(rotCanvas, quad.points, 1200);
+                    }
+                } else if (!rotateOnly) {
+                    const cx = Math.max(0, Math.min(rotCanvas.width - 1, parseInt(bodyData.x || 0, 10)));
+                    const cy = Math.max(0, Math.min(rotCanvas.height - 1, parseInt(bodyData.y || 0, 10)));
+                    const cw = Math.max(40, Math.min(rotCanvas.width - cx, parseInt(bodyData.width || rotCanvas.width, 10)));
+                    const ch = Math.max(40, Math.min(rotCanvas.height - cy, parseInt(bodyData.height || rotCanvas.height, 10)));
+                    const cCanvas = document.createElement('canvas');
+                    cCanvas.width = cw;
+                    cCanvas.height = ch;
+                    const cCtx = cCanvas.getContext('2d');
+                    cCtx.fillStyle = '#FFFFFF';
+                    cCtx.fillRect(0, 0, cw, ch);
+                    cCtx.drawImage(rotCanvas, cx, cy, cw, ch, 0, 0, cw, ch);
+                    workCanvas = cCanvas;
+                }
+
+                if (!rotateOnly) {
+                    workCanvas = enhanceDocumentClarityCanvas(workCanvas, catKey);
+                }
+                const compressed = await compressCanvasToJpgTarget(workCanvas, catMeta.max_kb || 49.5);
+
+                const cloudKey = catKey === 'biovisa' ? targetFn : `\${catKey}:\${targetFn}`;
+                ghImages[cloudKey] = compressed.dataUrl;
+                if (catKey === 'biovisa') {
+                    ghImages[targetFn] = compressed.dataUrl;
+                    rec.size_kb = compressed.size_kb;
+                    rec.size_bytes = compressed.size_bytes;
+                }
+                rec.processed_at = new Date().toISOString().slice(0, 19).replace('T', ' ');
+                if (rec.seven_docs && rec.seven_docs.docs && rec.seven_docs.docs[catKey]) {
+                    rec.seven_docs.docs[catKey].size_kb = compressed.size_kb;
+                    rec.seven_docs.docs[catKey].exists = true;
+                }
+                pushDataUrlToGDrive(catKey, targetFn, compressed.dataUrl, {
+                    nama: rec.nama || targetFn,
+                    paspor: rec.paspor || '-',
+                    enrollment_id: rec.enrollment_id || catMeta.label,
+                    size_kb: compressed.size_kb
+                });
+                window.postMessage({ type: 'SILAHUT_CLOUD_IMAGE_UPDATE', key: cloudKey, dataUrl: compressed.dataUrl }, '*');
+                saveGhState();
+                await syncMultiComputerCloudState(true, false);
+
+                return makeJsonRes({
+                    ok: true,
+                    filename: targetFn,
+                    size_kb: compressed.size_kb,
+                    size_bytes: compressed.size_bytes,
+                    message: rotateOnly
+                        ? `✅ Gambar berhasil diputar (\${compressed.size_kb} KB)!`
+                        : (perspPoints
+                            ? `✅ Perspektif 4-Titik diluruskan & dijernihkan (\${compressed.size_kb} KB)!`
+                            : `✅ Auto Perspektif & Penjernihan berhasil (\${compressed.size_kb} KB)!`)
+                });
+            } catch (errCrop) {
+                return makeJsonRes({ ok: false, error: 'Gagal memproses gambar: ' + errCrop.message });
+            }
         }
 
         if (action === 'delete_jamaah_doc') {
@@ -1863,13 +2422,29 @@ file_put_contents('c:/laragon/www/e-visa/index.html', $compiledHtml);
 file_put_contents('c:/laragon/www/e-visa/docs/index.html', $compiledHtml);
 copy('c:/laragon/www/e-visa/style.css', 'c:/laragon/www/e-visa/docs/style.css');
 copy('c:/laragon/www/e-visa/admin.css', 'c:/laragon/www/e-visa/docs/admin.css');
+if (is_file('c:/laragon/www/e-visa/SILAHUT_Scanner_Agent.bat')) {
+    copy('c:/laragon/www/e-visa/SILAHUT_Scanner_Agent.bat', 'c:/laragon/www/e-visa/docs/SILAHUT_Scanner_Agent.bat');
+    echo "Copied SILAHUT_Scanner_Agent.bat to docs/ (" . filesize('c:/laragon/www/e-visa/docs/SILAHUT_Scanner_Agent.bat') . " bytes)\n";
+}
 
 // Buat paket ZIP statis SILAHUT_Auto_Siskohat_Extension.zip agar tombol unduh berfungsi di GitHub Pages
+// sekaligus membawa konfigurasi LAN Server + Google Drive Real-Time agar komputer lain 100% sinkron
 $zipPath = 'c:/laragon/www/e-visa/SILAHUT_Auto_Siskohat_Extension.zip';
 if (class_exists('ZipArchive')) {
     $zip = new ZipArchive();
     if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true) {
         $extDir = 'c:/laragon/www/e-visa/siskohat-extension';
+        $lanUrls = [];
+        foreach (getServerLanIps() as $lanIp) {
+            $lanUrls[] = "http://{$lanIp}/e-visa/api.php";
+        }
+        $lanUrls[] = 'http://localhost/e-visa/api.php';
+        $lanUrlsJson = json_encode(array_values(array_unique($lanUrls)), JSON_UNESCAPED_SLASHES);
+        $secData = loadJsonFile(STORAGE_DIR . '/data/auth/secrets.json', []);
+        $extApiToken = (string)($secData['api_token'] ?? '');
+        $extGasUrl = trim((string)($safeSettings['gas_gdrive_webapp_url'] ?? ''));
+        $extGdFolder = trim((string)($safeSettings['gdrive_folder_name'] ?? 'Biovisa_Jamaah_PHU_Pasuruan'));
+
         $it = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($extDir, RecursiveDirectoryIterator::SKIP_DOTS),
             RecursiveIteratorIterator::SELF_FIRST
@@ -1878,6 +2453,26 @@ if (class_exists('ZipArchive')) {
             $relPath = 'siskohat-extension/' . str_replace('\\', '/', substr($item->getPathname(), strlen($extDir) + 1));
             if ($item->isDir()) {
                 $zip->addEmptyDir($relPath);
+            } elseif (basename($item->getPathname()) === 'background.js') {
+                $bgContent = file_get_contents($item->getPathname());
+                $bgContent = str_replace(
+                    [
+                        "const DEFAULT_LAN_APIS = [];",
+                        "const DEFAULT_API_TOKEN = '';",
+                        "const DEFAULT_LEMBAGA_SLUG = '';",
+                        "const DEFAULT_GDRIVE_GAS_URL = '';",
+                        "const DEFAULT_GDRIVE_FOLDER = 'Biovisa_Jamaah_PHU_Pasuruan';"
+                    ],
+                    [
+                        "const DEFAULT_LAN_APIS = {$lanUrlsJson};",
+                        "const DEFAULT_API_TOKEN = '{$extApiToken}';",
+                        "const DEFAULT_LEMBAGA_SLUG = 'phu-pasuruan';",
+                        "const DEFAULT_GDRIVE_GAS_URL = '{$extGasUrl}';",
+                        "const DEFAULT_GDRIVE_FOLDER = '{$extGdFolder}';"
+                    ],
+                    $bgContent
+                );
+                $zip->addFromString($relPath, $bgContent);
             } else {
                 $zip->addFile($item->getPathname(), $relPath);
             }

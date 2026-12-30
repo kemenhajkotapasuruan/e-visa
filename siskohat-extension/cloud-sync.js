@@ -7,9 +7,19 @@
     try {
       const rawRecs = localStorage.getItem('gh_evisa_records');
       const rawImgs = localStorage.getItem('gh_evisa_images');
+      const rawSet  = localStorage.getItem('gh_evisa_settings');
       const payload = {};
       if (rawRecs) payload.gh_cloud_records = JSON.parse(rawRecs);
       if (rawImgs) payload.gh_cloud_images = JSON.parse(rawImgs);
+      if (rawSet) {
+        const sObj = JSON.parse(rawSet);
+        if (sObj && sObj.gas_gdrive_webapp_url) {
+          payload.evisa_gdrive_gas_url = String(sObj.gas_gdrive_webapp_url).trim();
+        }
+        if (sObj && sObj.gdrive_folder_name) {
+          payload.evisa_gdrive_folder = String(sObj.gdrive_folder_name).trim();
+        }
+      }
 
       if (Object.keys(payload).length > 0) {
         chrome.storage.local.set(payload);
