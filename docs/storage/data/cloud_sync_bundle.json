@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798613726,
-    "updated_at": "2026-12-30 13:55:26",
+    "version_ts": 1798613793,
+    "updated_at": "2026-12-30 13:56:33",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -69,8 +69,8 @@
         "strict_50kb_padding": true,
         "filename_pattern": "{NAMA}_{PASPOR}",
         "uppercase_filename": true,
-        "last_sync_at": "2026-12-30 13:55:15",
-        "last_sync_status": "Berhasil memproses 1 Biovisa baru"
+        "last_sync_at": "2026-12-30 13:56:27",
+        "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
         {
