@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798619506,
-    "updated_at": "2026-12-30 15:31:46",
+    "version_ts": 1798619513,
+    "updated_at": "2026-12-30 15:31:53",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -2979,7 +2979,9 @@
                         "gdrive_url": ""
                     }
                 }
-            }
+            },
+            "siskohat_uploaded": true,
+            "siskohat_uploaded_at": "2026-12-30 15:31:48"
         },
         {
             "id": "bv_af99d6a6d9",
