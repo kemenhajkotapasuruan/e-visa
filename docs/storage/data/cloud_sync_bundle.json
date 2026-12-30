@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798613684,
-    "updated_at": "2026-12-30 13:54:44",
+    "version_ts": 1798613707,
+    "updated_at": "2026-12-30 13:55:07",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -1703,7 +1703,9 @@
                         "gdrive_url": "https://drive.google.com/file/d/1rzJBdi3mDxwM8VOLzCs4PWTmWdk_vW6i/view?usp=drivesdk"
                     }
                 }
-            }
+            },
+            "siskohat_uploaded": true,
+            "siskohat_uploaded_at": "2026-12-30 13:55:03"
         },
         {
             "id": "bv_17021ff1a7",
