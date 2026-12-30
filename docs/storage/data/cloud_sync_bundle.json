@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798613707,
-    "updated_at": "2026-12-30 13:55:07",
+    "version_ts": 1798613717,
+    "updated_at": "2026-12-30 13:55:17",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -73,6 +73,131 @@
         "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
+        {
+            "id": "bv_1839107084",
+            "message_id": "1a2c5ad4d6ff8cbd",
+            "nama": "CHOTIJAH SARIFASUADI",
+            "paspor": "Y2048866",
+            "enrollment_id": "42865875",
+            "enrollment_time": "2026-12-30 06:39:49",
+            "filename": "CHOTIJAH SARIFASUADI_Y2048866.jpg",
+            "size_bytes": 50267,
+            "size_kb": 49.09,
+            "source_type": "saudivisabio_email",
+            "subject": "Enrollment confirmation",
+            "from_email": "Mofa <MofaBioApp@mofa.gov.sa>",
+            "to_email": "phujtmkopasuruan@gmail.com",
+            "source_account_email": "phujtmkopasuruan@gmail.com",
+            "source_account_label": "Email Utama Kemenhaj Pasuruan",
+            "email_date": "30 Dec 2026, 13:39:56 WIB",
+            "body_excerpt": "Application Submitted Successfully\r\n    \r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n    \n\r\n        \r\n            \r\n                \n\r\n                     \n\r\n                 \n\r\n\r\n                \n\r\n                    \r\n                        \r\n                     \n\r\n                 \n\r\n                \n\r\n                    \r\n                        \r\n\r\n                     \n\r\n                 \n\r\n\r\n                \n\r\n                     \n\r\n                 \n\r\n            \r\n         \n\r\n     \n\r\n\r\n\r\n    \r\n    \n\r\n      ",
+            "processed_at": "2026-12-30 13:55:09",
+            "gdrive_uploaded": true,
+            "gdrive_file_id": "14NUBZl3xA3pKn2q354Va2G1f_31a6g4F",
+            "gdrive_url": "https://drive.google.com/file/d/14NUBZl3xA3pKn2q354Va2G1f_31a6g4F/view?usp=drivesdk",
+            "gdrive_target_email": "muchammad.ali.sanjaya@gmail.com",
+            "gdrive_error": "",
+            "all_message_ids": [
+                "1a2c5ad4d6ff8cbd"
+            ],
+            "seven_docs": {
+                "available_count": 1,
+                "total_slots": 7,
+                "docs": {
+                    "paspor": {
+                        "exists": false,
+                        "num": 1,
+                        "key": "paspor",
+                        "short": "Paspor",
+                        "label": "1. Scan Halaman Pertama Paspor",
+                        "filename": "",
+                        "rel_url": "",
+                        "size_kb": 0,
+                        "gdrive_synced": false,
+                        "gdrive_file_id": "",
+                        "gdrive_url": ""
+                    },
+                    "endorsement": {
+                        "exists": false,
+                        "num": 2,
+                        "key": "endorsement",
+                        "short": "Endorsement",
+                        "label": "2. Scan/Upload Halaman Endorsement",
+                        "filename": "",
+                        "rel_url": "",
+                        "size_kb": 0,
+                        "gdrive_synced": false,
+                        "gdrive_file_id": "",
+                        "gdrive_url": ""
+                    },
+                    "vaksin": {
+                        "exists": false,
+                        "num": 3,
+                        "key": "vaksin",
+                        "short": "Vaksin",
+                        "label": "3. Scan/Upload Keterangan Vaksin Meningitis *",
+                        "filename": "",
+                        "rel_url": "",
+                        "size_kb": 0,
+                        "gdrive_synced": false,
+                        "gdrive_file_id": "",
+                        "gdrive_url": ""
+                    },
+                    "kitas": {
+                        "exists": false,
+                        "num": 4,
+                        "key": "kitas",
+                        "short": "KITAS",
+                        "label": "4. Scan/Upload Keterangan KITAS",
+                        "filename": "",
+                        "rel_url": "",
+                        "size_kb": 0,
+                        "gdrive_synced": false,
+                        "gdrive_file_id": "",
+                        "gdrive_url": ""
+                    },
+                    "pendukung": {
+                        "exists": false,
+                        "num": 5,
+                        "key": "pendukung",
+                        "short": "Pendukung",
+                        "label": "5. Scan/Upload Dokumen Pendukung",
+                        "filename": "",
+                        "rel_url": "",
+                        "size_kb": 0,
+                        "gdrive_synced": false,
+                        "gdrive_file_id": "",
+                        "gdrive_url": ""
+                    },
+                    "biovisa": {
+                        "exists": true,
+                        "num": 6,
+                        "key": "biovisa",
+                        "short": "Biovisa",
+                        "label": "6. Scan/Upload Biovisa (jpeg)",
+                        "filename": "CHOTIJAH SARIFASUADI_Y2048866.jpg",
+                        "rel_url": "storage/lembaga/phu-pasuruan/biovisa/CHOTIJAH%20SARIFASUADI_Y2048866.jpg",
+                        "size_kb": 49.09,
+                        "gdrive_synced": true,
+                        "gdrive_file_id": "14NUBZl3xA3pKn2q354Va2G1f_31a6g4F",
+                        "gdrive_url": "https://drive.google.com/file/d/14NUBZl3xA3pKn2q354Va2G1f_31a6g4F/view?usp=drivesdk"
+                    },
+                    "foto": {
+                        "exists": false,
+                        "num": 7,
+                        "key": "foto",
+                        "short": "Foto",
+                        "label": "7. Scan/Upload Foto Terbaru",
+                        "filename": "",
+                        "rel_url": "",
+                        "size_kb": 0,
+                        "gdrive_synced": false,
+                        "gdrive_file_id": "",
+                        "gdrive_url": ""
+                    }
+                }
+            }
+        },
         {
             "id": "bv_1c01428dce",
             "message_id": "1a2c532cc2d77fd9",
@@ -698,7 +823,7 @@
                 }
             },
             "siskohat_uploaded": true,
-            "siskohat_uploaded_at": "2026-12-30 13:54:31"
+            "siskohat_uploaded_at": "2026-12-30 13:54:18"
         },
         {
             "id": "bv_93191cdcea",
@@ -1703,9 +1828,7 @@
                         "gdrive_url": "https://drive.google.com/file/d/1rzJBdi3mDxwM8VOLzCs4PWTmWdk_vW6i/view?usp=drivesdk"
                     }
                 }
-            },
-            "siskohat_uploaded": true,
-            "siskohat_uploaded_at": "2026-12-30 13:55:03"
+            }
         },
         {
             "id": "bv_17021ff1a7",
