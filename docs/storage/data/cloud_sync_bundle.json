@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798681128,
-    "updated_at": "2026-12-31 08:38:48",
+    "version_ts": 1798681288,
+    "updated_at": "2026-12-31 08:41:28",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -69,7 +69,7 @@
         "strict_50kb_padding": true,
         "filename_pattern": "{NAMA}_{PASPOR}",
         "uppercase_filename": true,
-        "last_sync_at": "2026-12-31 08:38:21",
+        "last_sync_at": "2026-12-31 08:39:25",
         "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
@@ -239,10 +239,10 @@
                         "label": "1. Scan Halaman Pertama Paspor",
                         "filename": "ERIK ADI GUMELARYUSTITIA_Y2048806.jpg",
                         "rel_url": "storage/lembaga/phu-pasuruan/dokumen/paspor/ERIK%20ADI%20GUMELARYUSTITIA_Y2048806.jpg",
-                        "size_kb": 82.67,
+                        "size_kb": 198.61,
                         "gdrive_synced": true,
-                        "gdrive_file_id": "1I1z3Q5rahit-C7XVMiiAqa0aZM9aEGJl",
-                        "gdrive_url": "https://drive.google.com/file/d/1I1z3Q5rahit-C7XVMiiAqa0aZM9aEGJl/view?usp=drivesdk"
+                        "gdrive_file_id": "1f4crhbVQ4LFWlj6m0sc6vwD7awPUo5Vx",
+                        "gdrive_url": "https://drive.google.com/file/d/1f4crhbVQ4LFWlj6m0sc6vwD7awPUo5Vx/view?usp=drivesdk"
                     },
                     "endorsement": {
                         "exists": false,
