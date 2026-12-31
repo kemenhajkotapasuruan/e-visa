@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798681099,
-    "updated_at": "2026-12-31 08:38:19",
+    "version_ts": 1798681128,
+    "updated_at": "2026-12-31 08:38:48",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -69,7 +69,7 @@
         "strict_50kb_padding": true,
         "filename_pattern": "{NAMA}_{PASPOR}",
         "uppercase_filename": true,
-        "last_sync_at": "2026-12-31 08:37:09",
+        "last_sync_at": "2026-12-31 08:38:21",
         "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
@@ -478,7 +478,7 @@
                 "1a2c505868426795"
             ],
             "seven_docs": {
-                "available_count": 2,
+                "available_count": 3,
                 "total_slots": 7,
                 "docs": {
                     "paspor": {
@@ -560,17 +560,17 @@
                         "gdrive_url": "https://drive.google.com/file/d/1XOp7sBNdeJ8xF6ATBjP6rkrD8GVUWEDW/view?usp=drivesdk"
                     },
                     "foto": {
-                        "exists": false,
+                        "exists": true,
                         "num": 7,
                         "key": "foto",
                         "short": "Foto",
                         "label": "7. Scan/Upload Foto Terbaru",
-                        "filename": "",
-                        "rel_url": "",
-                        "size_kb": 0,
-                        "gdrive_synced": false,
-                        "gdrive_file_id": "",
-                        "gdrive_url": ""
+                        "filename": "NURROCHMAD_Y2048580.jpg",
+                        "rel_url": "storage/lembaga/phu-pasuruan/dokumen/foto/NURROCHMAD_Y2048580.jpg",
+                        "size_kb": 32.05,
+                        "gdrive_synced": true,
+                        "gdrive_file_id": "1ohbzZFAH5L7pgCtfMrFvjp48liJKIZB7",
+                        "gdrive_url": "https://drive.google.com/file/d/1ohbzZFAH5L7pgCtfMrFvjp48liJKIZB7/view?usp=drivesdk"
                     }
                 }
             }
