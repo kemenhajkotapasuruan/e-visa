@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798681441,
-    "updated_at": "2026-12-31 08:44:01",
+    "version_ts": 1798681543,
+    "updated_at": "2026-12-31 08:45:43",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -69,7 +69,7 @@
         "strict_50kb_padding": true,
         "filename_pattern": "{NAMA}_{PASPOR}",
         "uppercase_filename": true,
-        "last_sync_at": "2026-12-31 08:43:52",
+        "last_sync_at": "2026-12-31 08:45:35",
         "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
@@ -427,12 +427,12 @@
                         "key": "biovisa",
                         "short": "Biovisa",
                         "label": "6. Scan/Upload Biovisa (jpeg)",
-                        "filename": "1301345154 NAJIHAHMUJAB_E2580604.jpg",
-                        "rel_url": "storage/lembaga/phu-pasuruan/biovisa/1301345154%20NAJIHAHMUJAB_E2580604.jpg",
-                        "size_kb": 84.7,
+                        "filename": "NAJIHAHMUJAB_E2580604.jpg",
+                        "rel_url": "storage/lembaga/phu-pasuruan/biovisa/NAJIHAHMUJAB_E2580604.jpg",
+                        "size_kb": 83.76,
                         "gdrive_synced": true,
-                        "gdrive_file_id": "1ogxCpSCdx3p4mHHrLcnV7b1U-RCzFPSI",
-                        "gdrive_url": "https://drive.google.com/file/d/1ogxCpSCdx3p4mHHrLcnV7b1U-RCzFPSI/view?usp=drivesdk"
+                        "gdrive_file_id": "1QUmHLaGklo7caPkwU4D2QWKJyfJ3AWsY",
+                        "gdrive_url": "https://drive.google.com/file/d/1QUmHLaGklo7caPkwU4D2QWKJyfJ3AWsY/view?usp=drivesdk"
                     },
                     "foto": {
                         "exists": true,
