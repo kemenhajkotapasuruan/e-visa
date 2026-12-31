@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798680131,
-    "updated_at": "2026-12-31 08:22:11",
+    "version_ts": 1798680143,
+    "updated_at": "2026-12-31 08:22:23",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -226,21 +226,21 @@
                 "1a2c532cc2d77fd9"
             ],
             "seven_docs": {
-                "available_count": 2,
+                "available_count": 1,
                 "total_slots": 7,
                 "docs": {
                     "paspor": {
-                        "exists": true,
+                        "exists": false,
                         "num": 1,
                         "key": "paspor",
                         "short": "Paspor",
                         "label": "1. Scan Halaman Pertama Paspor",
-                        "filename": "ERIK ADI GUMELARYUSTITIA_Y2048806.jpg",
-                        "rel_url": "storage/lembaga/phu-pasuruan/dokumen/paspor/ERIK%20ADI%20GUMELARYUSTITIA_Y2048806.jpg",
-                        "size_kb": 81.4,
-                        "gdrive_synced": true,
-                        "gdrive_file_id": "1gSqfmmhZEnZXUh5NAAQL2VVA5UIlxGE0",
-                        "gdrive_url": "https://drive.google.com/file/d/1gSqfmmhZEnZXUh5NAAQL2VVA5UIlxGE0/view?usp=drivesdk"
+                        "filename": "",
+                        "rel_url": "",
+                        "size_kb": 0,
+                        "gdrive_synced": false,
+                        "gdrive_file_id": "",
+                        "gdrive_url": ""
                     },
                     "endorsement": {
                         "exists": false,
