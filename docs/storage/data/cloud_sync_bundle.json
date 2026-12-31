@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798681543,
-    "updated_at": "2026-12-31 08:45:43",
+    "version_ts": 1798682995,
+    "updated_at": "2026-12-31 09:09:55",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -69,7 +69,7 @@
         "strict_50kb_padding": true,
         "filename_pattern": "{NAMA}_{PASPOR}",
         "uppercase_filename": true,
-        "last_sync_at": "2026-12-31 08:45:35",
+        "last_sync_at": "2026-12-31 09:08:25",
         "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
@@ -112,10 +112,10 @@
                         "label": "1. Scan Halaman Pertama Paspor",
                         "filename": "CHOTIJAH SARIFASUADI_Y2048866.jpg",
                         "rel_url": "storage/lembaga/phu-pasuruan/dokumen/paspor/CHOTIJAH%20SARIFASUADI_Y2048866.jpg",
-                        "size_kb": 84.8,
+                        "size_kb": 193.8,
                         "gdrive_synced": true,
-                        "gdrive_file_id": "1AqOWcSnkCCxYbI0Sb43oHFDcp027163O",
-                        "gdrive_url": "https://drive.google.com/file/d/1AqOWcSnkCCxYbI0Sb43oHFDcp027163O/view?usp=drivesdk"
+                        "gdrive_file_id": "1OzLOFNohQKRu7NiMsOo3HNLyMqrD8Yu_",
+                        "gdrive_url": "https://drive.google.com/file/d/1OzLOFNohQKRu7NiMsOo3HNLyMqrD8Yu_/view?usp=drivesdk"
                     },
                     "endorsement": {
                         "exists": false,
