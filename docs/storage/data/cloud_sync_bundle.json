@@ -1,7 +1,7 @@
 {
     "ok": true,
-    "version_ts": 1798679498,
-    "updated_at": "2026-12-31 08:11:38",
+    "version_ts": 1798679558,
+    "updated_at": "2026-12-31 08:12:38",
     "settings": {
         "source_email": "phujtmkopasuruan@gmail.com",
         "target_gdrive_email": "muchammad.ali.sanjaya@gmail.com",
@@ -69,7 +69,7 @@
         "strict_50kb_padding": true,
         "filename_pattern": "{NAMA}_{PASPOR}",
         "uppercase_filename": true,
-        "last_sync_at": "2026-12-31 08:10:42",
+        "last_sync_at": "2026-12-31 08:11:43",
         "last_sync_status": "Sinkronisasi berhasil (Tidak ada email baru)"
     },
     "records": [
@@ -101,21 +101,21 @@
                 "1a2c5ad4d6ff8cbd"
             ],
             "seven_docs": {
-                "available_count": 1,
+                "available_count": 2,
                 "total_slots": 7,
                 "docs": {
                     "paspor": {
-                        "exists": false,
+                        "exists": true,
                         "num": 1,
                         "key": "paspor",
                         "short": "Paspor",
                         "label": "1. Scan Halaman Pertama Paspor",
-                        "filename": "",
-                        "rel_url": "",
-                        "size_kb": 0,
-                        "gdrive_synced": false,
-                        "gdrive_file_id": "",
-                        "gdrive_url": ""
+                        "filename": "CHOTIJAH SARIFASUADI_Y2048866.jpg",
+                        "rel_url": "storage/lembaga/phu-pasuruan/dokumen/paspor/CHOTIJAH%20SARIFASUADI_Y2048866.jpg",
+                        "size_kb": 84.8,
+                        "gdrive_synced": true,
+                        "gdrive_file_id": "1AqOWcSnkCCxYbI0Sb43oHFDcp027163O",
+                        "gdrive_url": "https://drive.google.com/file/d/1AqOWcSnkCCxYbI0Sb43oHFDcp027163O/view?usp=drivesdk"
                     },
                     "endorsement": {
                         "exists": false,
